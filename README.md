@@ -1,0 +1,33 @@
+# Unmuddle
+
+**Make scattered things clear.** A small web app for note taking and writing preparation.
+
+Each project goes through three steps:
+
+1. **Mise** (collect): paste or type snippets as they come. Turn on *Split on blank lines* to turn one big paste into several snippets. Ctrl+Enter adds a snippet.
+2. **Scatterboard** (arrange): every snippet becomes a sticky note on a board. Drag notes around, change their colour, double-click to edit, add new notes, zoom, or *Tidy* them into a grid.
+3. **Unmuddle** (compile): add pieces to the draft, put them in order (drag ⠿ or use the ↑ ↓ buttons), add section headings, and edit. *Read* shows the finished document. Export to **Word (.docx)** or **Markdown (.md)**, or copy it as plain text.
+
+*Sift* (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard.
+
+Snippets can use light Markdown, which shows in Read view and in the Word file: `**bold**`, `*italic*`, `# heading`, `- bullet`, `1. numbered`.
+
+## Where your work is saved
+
+- Everything is saved automatically in **this browser on this device** (localStorage). It is not sent anywhere.
+- **Download backup** on the home page saves all projects as a `.json` file. **Restore from backup** adds projects from a file and updates any that are newer in the file. Use it to keep a safe copy or to move work to another device.
+- You can keep backup files in a GitHub repo for history. **If the repo is public, anyone can read them.**
+
+## Running it
+
+No build step and no dependencies: open `index.html` in a browser, or host the folder on GitHub Pages. It works offline once loaded from a web address (service worker).
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | Page shell |
+| `app.js` | The app: data, views (home, Mise, Scatterboard, Unmuddle), saving, backup |
+| `export.js` | Markdown parsing, Read view HTML, Markdown and Word (.docx) export (hand-built, no libraries) |
+| `styles.css` | Styles; Light and Dark modes via `data-theme` on `<html>` |
+| `sw.js`, `manifest.webmanifest`, `icon.svg` | Offline and home-screen support |

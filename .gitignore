@@ -1,0 +1,7 @@
+# Preview screenshots the Claude app may save (not part of the app)
+Claude outputs/
+
+# Backup files downloaded from the app contain your notes.
+# They are ignored by default. Remove this line if you want them in the repo
+# (only do that in a PRIVATE repo).
+unmuddle-backup*.json

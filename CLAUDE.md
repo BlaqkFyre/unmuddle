@@ -1,0 +1,24 @@
+# Unmuddle: guide for Claude (read this first)
+
+A personal web app for note taking and writing preparation. Local folder: `C:\Users\Ruth\Documents\GitHub\unmuddle`. Not yet a git repo or published.
+
+**Everything for this project stays inside this folder.** Don't touch the other projects in `Documents\GitHub`.
+
+## Naming
+- App: **Unmuddle**. Its three steps (the tabs in a project):
+  - **Mise** (from *mise en place*, "everything in its place"): quick capture of snippets.
+  - **Scatterboard**: free-form board of sticky notes made from the Mise snippets.
+  - **Unmuddle**: ordered draft (pieces + section headings), Read view, export.
+- Search is called **Sift**.
+
+## How it's built
+- Plain HTML/CSS/JS, no build step, no dependencies (same style as the owner's other apps). See README for the file list.
+- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated}], draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. A snippet is a "card". The same card is shown in Mise, on the board and in the draft, so editing it anywhere edits it everywhere.
+- `cleanProject()` in app.js checks every project loaded from storage or a backup file. Update it when adding fields.
+- Word export is a hand-built .docx (store-only ZIP in export.js). It was checked by opening the file in Microsoft Word. Keep the XML well-formed.
+- When changing CSS/JS, bump the `?v=` numbers in index.html (and `CACHE` in sw.js) so browsers don't use old copies.
+- Test with a local server, e.g. `python -m http.server 8791` in this folder. Port 8765 is used by another app. The in-app browser pane blocks service workers, so the "fetching the script" console error there is expected.
+
+## Working with the owner
+- They commit and push themselves (GitHub Desktop). Give a commit title and short summary with each change.
+- Mobile-first, uncluttered, equal-size rounded buttons that wrap. Teal accent; Light/Dark modes.
