@@ -8,8 +8,14 @@ const COLORS = ["yellow", "pink", "blue", "green", "purple", "white"];
 const SIZES = { S: 240, M: 360, L: 480, XL: 600 };
 // On phones the board is a 6-unit grid: S = 3 per row, M and L = 2 per row, XL = 1 per row.
 const PHONE_SPAN = { S: 2, M: 3, L: 3, XL: 6 };
-const NOTE_H = 200; // rough note height, used when finding free space
-const GAP = 30;
+// The board is a 24px grid. Notes snap to it, sit 24px apart, and start 48px from the edge.
+const UNIT = 24, MARGIN = 48, GAP = 24;
+const NOTE_H = 192; // rough note height, used when finding free space
+const snap = v => Math.round(v / UNIT) * UNIT;
+// Drag-resize limits. A custom width is kept in card.w; card.size stays the nearest preset (used on phones).
+const MIN_W = 168, MAX_W = 1200, MIN_H = 120, MAX_H = 1200;
+const nearestSize = w => Object.keys(SIZES).reduce((a, b) => Math.abs(SIZES[b] - w) < Math.abs(SIZES[a] - w) ? b : a);
+const presetFor = w => Object.keys(SIZES).find(k => SIZES[k] === w);
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -59,10 +65,12 @@ function cleanProject(p) {
   if (!p || typeof p !== "object" || !p.id) return null;
   const cards = (Array.isArray(p.cards) ? p.cards : []).filter(c => c && c.id).map((c, i) => ({
     id: String(c.id), text: String(c.text ?? ""), color: COLORS.includes(c.color) ? c.color : "yellow",
-    x: Number.isFinite(c.x) ? c.x : 40 + (i % 4) * (SIZES.S + GAP), y: Number.isFinite(c.y) ? c.y : 40 + Math.floor(i / 4) * (NOTE_H + GAP),
+    x: Number.isFinite(c.x) ? c.x : MARGIN + (i % 4) * (SIZES.S + GAP), y: Number.isFinite(c.y) ? c.y : MARGIN + Math.floor(i / 4) * (NOTE_H + GAP),
     z: Number.isFinite(c.z) ? c.z : i + 1, created: Number(c.created) || now(), updated: Number(c.updated) || now(),
     tags: cleanTags(c.tags),
     size: SIZES[c.size] ? c.size : "S", // notes from before sizes existed were about S width
+    w: Number.isFinite(c.w) && c.w >= MIN_W && c.w <= MAX_W ? snap(c.w) : null, // custom width from drag-resize
+    h: Number.isFinite(c.h) && c.h >= MIN_H && c.h <= MAX_H ? snap(c.h) : null, // fixed height from drag-resize (null = fits the text)
   }));
   const ids = new Set(cards.map(c => c.id));
   const draft = (Array.isArray(p.draft) ? p.draft : []).filter(d => d && d.id && (d.kind === "heading" || (d.kind === "card" && ids.has(d.card))))
@@ -73,7 +81,7 @@ function cleanProject(p) {
 const getCard = (p, id) => p.cards.find(c => c.id === id);
 const placedSet = p => new Set(p.draft.filter(d => d.kind === "card").map(d => d.card));
 const maxZ = p => p.cards.reduce((m, c) => Math.max(m, c.z || 0), 0);
-const cardW = c => SIZES[c.size] || SIZES.M;
+const cardW = c => c.w || SIZES[c.size] || SIZES.M;
 const draftTitle = p => (p.title || "").trim() || p.name;
 const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: (getCard(p, d.card)?.text || "").trim() }).filter(it => it.text);
 
@@ -136,12 +144,12 @@ function addTags(p, c, raw) {
 function nextSpot(p, w, taken = []) {
   const boxes = [...p.cards, ...taken];
   for (let row = 0; row < 400; row++) {
-    const y = 40 + row * 40;
-    for (let x = 40; x === 40 || x + w <= 1240; x += 40) {
+    const y = MARGIN + row * UNIT;
+    for (let x = MARGIN; x === MARGIN || x + w <= MARGIN + 1200; x += UNIT) {
       if (!boxes.some(c => x < c.x + cardW(c) + GAP && c.x < x + w + GAP && y < c.y + NOTE_H + GAP && c.y < y + NOTE_H + GAP)) return { x, y };
     }
   }
-  return { x: 40, y: 40 };
+  return { x: MARGIN, y: MARGIN };
 }
 
 // ---------- Theme ----------
@@ -250,7 +258,7 @@ const siftHTML = () => `<input type="search" class="sift" id="sift" placeholder=
 const swatches = (cur, act) => `<span class="swatches" role="group" aria-label="Colour">${COLORS.map(c => `<button class="swatch c-${c} ${c === cur ? "on" : ""}" data-act="${act}" data-color="${c}" title="${c}" aria-label="${c}"></button>`).join("")}</span>`;
 const cycleBtn = c => `<button class="swatch cycle c-${c.color}" data-act="cycle-color" data-id="${c.id}" title="Change colour" aria-label="Change colour"></button>`;
 const inDraft = (c, placed) => placed.has(c.id) ? `<span class="pill" title="This snippet is in the Unmuddle draft">In draft</span>` : "";
-const sizeBtns = c => `<span class="sizes" role="group" aria-label="Note size on the board">${Object.keys(SIZES).map(s => `<button class="size-btn ${c.size === s ? "on" : ""}" data-act="size" data-size="${s}" data-id="${c.id}" title="Board size ${s}">${s}</button>`).join("")}</span>`;
+const sizeBtns = c => `<span class="sizes" role="group" aria-label="Note size on the board">${Object.keys(SIZES).map(s => `<button class="size-btn ${c.size === s && !c.w ? "on" : ""}" data-act="size" data-size="${s}" data-id="${c.id}" title="Board size ${s}">${s}</button>`).join("")}</span>`;
 // A snippet's tags, each removable, plus "+ tag".
 const tagsHTML = c => `<span class="tags" data-tags="${c.id}">${c.tags.map(t => `<span class="tag-chip">${esc(t)}<button class="tag-x" data-act="tag-remove" data-id="${c.id}" data-tag="${esc(t)}" title="Remove tag" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("")}<button class="tag-add" data-act="tag-add" data-id="${c.id}">+ tag</button></span>`;
 const tagsReadOnly = c => c.tags.length ? `<span class="tags">${c.tags.map(t => `<span class="tag-chip ro">${esc(t)}</span>`).join("")}</span>` : "";
@@ -311,30 +319,46 @@ function boardSize(p) {
 const readingOrder = p => [...p.cards].sort((a, b) => Math.floor(a.y / 120) - Math.floor(b.y / 120) || a.x - b.x);
 function boardHTML(p, placed) {
   if (isPhone()) {
-    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button></div>
+    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}</div>
     <div class="board-tags">${tagBarHTML(p, "main")}</div>
     <div class="board-flow" id="board-flow">${p.cards.length ? readingOrder(p).map(c => boardNote(c, placed, true)).join("") : `<p class="empty">No notes yet. Add snippets in Mise or tap + Note.</p>`}</div>`;
   }
   const { w, h } = boardSize(p), z = ui.zoom;
   return `<div class="toolbar">${siftHTML()}
     <button class="btn" data-act="board-add">+ Note</button>
+    ${resizeAllHTML()}
     <button class="btn" data-act="tidy" title="Line notes up in rows: draft order first, then the rest">Tidy</button>
     <span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>
   </div>
   <div class="board-tags">${tagBarHTML(p, "main")}</div>
   <div class="board-wrap" id="board-wrap">
-    <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${24 * z}px ${24 * z}px">
+    <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${UNIT * z}px ${UNIT * z}px;background-position:${-UNIT / 2 * z}px ${-UNIT / 2 * z}px">
       <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
     </div>
   </div>`;
 }
-const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;z-index:${c.z}"`}>
+const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""} ${!flow && c.h ? "fixed-h" : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;${c.h ? `height:${c.h}px;` : ""}z-index:${c.z}"`}>
   <header class="card-head">
     <div class="head-row top-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}${delBtn(c)}</div>
     <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
   <div class="note-text">${esc(c.text)}</div>
+  ${flow ? "" : `<span class="resize-handle" title="Drag to resize · double-click to fit height to the text" aria-hidden="true"></span>`}
 </div>`;
+
+// "Resize all": a small menu under the toolbar button. Works on the notes you can see (all, or the filtered ones).
+const resizeAllHTML = () => `<span class="menu-wrap"><button class="btn" data-act="resize-menu" aria-haspopup="true" aria-expanded="false">Resize all</button>
+  <div class="menu" id="resize-menu" role="menu" hidden>
+    <p class="menu-title" id="resize-title"></p>
+    <div class="sizes big">${Object.keys(SIZES).map(s => `<button class="size-btn" data-act="resize-all" data-size="${s}" title="${Math.round(SIZES[s] / 12)}% of the board">${s}</button>`).join("")}</div>
+    <button class="mini" data-act="resize-all" data-size="fit">Fit height to text</button>
+  </div></span>`;
+// Notes that the current Sift text and tag filter leave visible.
+function visibleCards(p) {
+  const re = siftRegex();
+  return p.cards.filter(c => (!re || countMatches(c.text, re) > 0) && tagMatch(c, ui.tags, ui.tagMode));
+}
+function closeMenus() { $$(".menu").forEach(m => { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }); }
 
 // --- Unmuddle ---
 function unmuddleHTML(p, placed) {
@@ -473,7 +497,7 @@ function addSnippets(p, raw) {
     const pos = nextSpot(p, SIZES.M, added);
     const fix = S.prefs.numberSpacing ? fixNumberSpacing(txt) : { text: txt, count: 0 };
     spaced += fix.count;
-    const c = { id: uid(), text: fix.text, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M" };
+    const c = { id: uid(), text: fix.text, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M", w: null, h: null };
     added.push(c); p.cards.push(c);
     if (fix.count) originals.set(c, txt);
   });
@@ -554,10 +578,76 @@ function download(name, blob) {
 const fileName = s => (String(s).replace(/[\\/:*?"<>|\x00-\x1f]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "unmuddle");
 const stamp = () => new Date().toISOString().slice(0, 10);
 
+// Tidy: pack notes of mixed sizes like a masonry wall. The board is split into 24px columns and we track
+// how far down each column is filled (a "skyline"). Each note, in order, goes where it can sit highest,
+// leftmost on a tie, starting only at the edge of a skyline step so notes line up edge to edge.
+// Every note ends on the grid with an even 24px gap.
+function packNotes(order, width, heightOf) {
+  const cols = Math.max(1, Math.floor((width + GAP) / UNIT));
+  const sky = new Array(cols).fill(MARGIN);
+  for (const c of order) {
+    const span = Math.min(cols, Math.ceil((cardW(c) + GAP) / UNIT));
+    const h = Math.ceil(heightOf(c) / UNIT) * UNIT;
+    let best = 0, bestY = Infinity;
+    for (let i = 0; i + span <= cols; i++) {
+      if (i > 0 && sky[i - 1] === sky[i]) continue; // only start at a step edge
+      let y = 0;
+      for (let k = i; k < i + span; k++) y = Math.max(y, sky[k]);
+      if (y < bestY) { bestY = y; best = i; }
+    }
+    c.x = MARGIN + best * UNIT; c.y = bestY;
+    for (let k = best; k < best + span; k++) sky[k] = bestY + h + GAP;
+  }
+}
+
+// Drag a note's bottom-right corner to resize it on the 24px grid. A small badge shows the size as you go.
+// Height only becomes fixed once you drag up or down; otherwise it keeps fitting the text.
+function resizeNote(p, note, e) {
+  e.preventDefault();
+  const c = getCard(p, note.dataset.card);
+  if (!c) return;
+  c.z = maxZ(p) + 1; note.style.zIndex = c.z; // bring to front, like moving does
+  const sx = e.clientX, sy = e.clientY, pid = e.pointerId, w0 = cardW(c), h0 = note.offsetHeight;
+  let w = w0, h = c.h, fixH = !!c.h;
+  const badge = document.createElement("span");
+  badge.className = "size-badge";
+  note.append(badge); note.classList.add("resizing");
+  const show = () => { const k = presetFor(w); badge.textContent = `${k ? k + " · " : ""}${w} × ${fixH ? h : "fit"}`; };
+  show();
+  const move = ev => {
+    if (ev.pointerId !== pid) return;
+    const dx = (ev.clientX - sx) / ui.zoom, dy = (ev.clientY - sy) / ui.zoom;
+    w = Math.min(MAX_W, Math.max(MIN_W, snap(w0 + dx)));
+    if (!fixH && Math.abs(dy) >= UNIT / 2) fixH = true;
+    if (fixH) { h = Math.min(MAX_H, Math.max(MIN_H, snap(h0 + dy))); note.style.height = h + "px"; note.classList.add("fixed-h"); }
+    note.style.width = w + "px";
+    show();
+  };
+  const up = ev => {
+    if (ev.pointerId !== pid) return;
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+    badge.remove(); note.classList.remove("resizing");
+    const k = presetFor(w);
+    if (k) { c.size = k; c.w = null; } else { c.w = w; c.size = nearestSize(w); }
+    if (fixH) c.h = h;
+    c.updated = now(); touch(p); render();
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+}
+
 // Board: dragging notes (mouse and touch) and editing in place. On phones notes flow in columns and aren't dragged.
 function setupBoard(p) {
   const inner = $(".board-inner"), flow = $("#board-flow");
-  (inner || flow)?.addEventListener("dblclick", e => { const n = e.target.closest(".note"); if (n && !e.target.closest("button, textarea, input")) editNote(p, n.dataset.card); });
+  (inner || flow)?.addEventListener("dblclick", e => {
+    const n = e.target.closest(".note");
+    if (!n || e.target.closest("button, textarea, input")) return;
+    if (e.target.closest(".resize-handle")) { // double-click the corner: height fits the text again
+      const c = getCard(p, n.dataset.card);
+      if (c && c.h) { c.h = null; c.updated = now(); touch(p); render(); toast("Height fits the text again"); }
+      return;
+    }
+    editNote(p, n.dataset.card);
+  });
   if (!inner) return;
   const wrap = $("#board-wrap");
   if (ui.boardScroll && ui.boardScroll.id === p.id) { wrap.scrollLeft = ui.boardScroll.x; wrap.scrollTop = ui.boardScroll.y; }
@@ -565,6 +655,7 @@ function setupBoard(p) {
   inner.addEventListener("pointerdown", e => {
     const note = e.target.closest(".note");
     if (!note || e.button !== 0 || e.target.closest("button, textarea, input")) return;
+    if (e.target.closest(".resize-handle")) { resizeNote(p, note, e); return; }
     const c = getCard(p, note.dataset.card);
     if (!c) return;
     c.z = maxZ(p) + 1; note.style.zIndex = c.z;
@@ -582,6 +673,7 @@ function setupBoard(p) {
       if (ev.pointerId !== pid) return;
       window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
       note.classList.remove("dragging");
+      if (moved) { c.x = snap(c.x); c.y = snap(c.y); note.style.left = c.x + "px"; note.style.top = c.y + "px"; } // settle on the grid
       touch(p);
       if (moved) { // grow the board if a note was dragged near its edge
         const { w, h } = boardSize(p), board = $("#board");
@@ -659,10 +751,15 @@ function askDelete(btn) {
   box?.focus({ preventScroll: true }); // "No" has focus, so Enter or Space can't delete by accident
   closeDeleteConfirms.t = setTimeout(() => closeDeleteConfirms(), 6000);
 }
-document.addEventListener("keydown", e => { if (e.key === "Escape" && $(".del-confirm")) closeDeleteConfirms(); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if ($(".del-confirm")) closeDeleteConfirms();
+  if ($(".menu:not([hidden])")) { closeMenus(); $('[data-act="resize-menu"]')?.focus(); }
+});
 
 document.addEventListener("click", async e => {
   if (!e.target.closest(".del-confirm") && !e.target.closest('[data-act="ask-delete"]')) closeDeleteConfirms();
+  if (!e.target.closest(".menu-wrap")) closeMenus();
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const act = b.dataset.act, r = route(), p = r.p;
@@ -716,8 +813,8 @@ document.addEventListener("click", async e => {
       break;
     }
     case "size": {
-      const c = getCard(p, b.dataset.id); if (!c || c.size === b.dataset.size) break;
-      c.size = b.dataset.size; c.updated = now(); touch(p);
+      const c = getCard(p, b.dataset.id); if (!c || (c.size === b.dataset.size && !c.w)) break;
+      c.size = b.dataset.size; c.w = null; c.updated = now(); touch(p); // a preset replaces any custom width
       const note = b.closest(".note");
       if (note && !isPhone()) note.style.width = cardW(c) + "px";
       if (note && isPhone()) note.className = note.className.replace(/\bspan-\d\b/, "span-" + PHONE_SPAN[c.size]);
@@ -767,30 +864,45 @@ document.addEventListener("click", async e => {
     case "um-tag-toggle": S.prefs.umTagFilter = !S.prefs.umTagFilter; save(); render(); break;
 
     case "board-add": {
-      let x = 40, y = 40;
+      let x = MARGIN, y = MARGIN;
       const wrap = $("#board-wrap");
       if (wrap) {
         x = Math.round(wrap.scrollLeft / ui.zoom + Math.min(wrap.clientWidth / ui.zoom, 900) / 2 - SIZES.M / 2);
         y = Math.round(wrap.scrollTop / ui.zoom + Math.min(wrap.clientHeight / ui.zoom, 600) / 2 - NOTE_H / 2);
       } else ({ x, y } = nextSpot(p, SIZES.M));
-      const c = { id: uid(), text: "", color: ui.miseColor, x: Math.max(0, x), y: Math.max(0, y), z: maxZ(p) + 1, created: now(), updated: now(), tags: [], size: "M" };
+      const c = { id: uid(), text: "", color: ui.miseColor, x: snap(Math.max(0, x)), y: snap(Math.max(0, y)), z: maxZ(p) + 1, created: now(), updated: now(), tags: [], size: "M", w: null, h: null };
       p.cards.push(c); touch(p); render();
       $(`.note[data-card="${c.id}"]`)?.scrollIntoView({ block: "center" });
       editNote(p, c.id);
       break;
     }
     case "edit-note": editNote(p, b.dataset.id); break;
+    case "resize-menu": {
+      const menu = $("#resize-menu"), open = menu.hidden;
+      closeMenus();
+      if (!open) break;
+      const n = visibleCards(p).length, all = n === p.cards.length;
+      $("#resize-title").textContent = all ? `Set all ${plural(n, "note")} to` : `Set the ${plural(n, "shown note")} to`;
+      menu.hidden = false; b.setAttribute("aria-expanded", "true");
+      menu.querySelector("button")?.focus({ preventScroll: true });
+      break;
+    }
+    case "resize-all": {
+      const targets = visibleCards(p);
+      closeMenus();
+      if (!targets.length) { toast("No notes to resize"); break; }
+      const undo = snapshot(p), s = b.dataset.size;
+      for (const c of targets) { if (s === "fit") c.h = null; else { c.size = s; c.w = null; } c.updated = now(); }
+      touch(p); render();
+      toast(s === "fit" ? `${plural(targets.length, "note")} now fit their text` : `${plural(targets.length, "note")} set to ${s}`, undo);
+      break;
+    }
     case "tidy": {
       const undo = snapshot(p), placed = placedSet(p);
       const order = [...p.draft.filter(d => d.kind === "card").map(d => getCard(p, d.card)), ...p.cards.filter(c => !placed.has(c.id)).sort((a, b) => a.created - b.created)];
-      const maxW = Math.max(1200, $("#board-wrap").clientWidth / ui.zoom - 80);
-      let x = 40, y = 40, rowH = 0;
-      order.forEach(c => {
-        const w = cardW(c), h = $(`.note[data-card="${c.id}"]`)?.offsetHeight || NOTE_H;
-        if (x > 40 && x + w > 40 + maxW) { x = 40; y += rowH + GAP; rowH = 0; }
-        c.x = x; c.y = y; x += w + GAP; rowH = Math.max(rowH, h);
-      });
-      touch(p); render(); toast("Notes tidied into rows", undo);
+      const width = Math.max(1200, $("#board-wrap").clientWidth / ui.zoom - 2 * MARGIN);
+      packNotes(order, width, c => $(`.note[data-card="${c.id}"]`)?.offsetHeight || NOTE_H);
+      touch(p); render(); toast("Notes tidied", undo);
       break;
     }
     case "zoom-in": case "zoom-out": {

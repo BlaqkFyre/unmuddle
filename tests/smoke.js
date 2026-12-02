@@ -121,20 +121,99 @@ window.unmuddleSmoke = async function () {
     // ---------- Scatterboard ----------
     await go(`#/p/${p.id}/board`);
     check("board shows notes", qa(".note").length === 3, qa(".note").length);
+    // Design: even padding all round, header controls one height, equal space either side of the divider.
+    for (const sel of [".note", ".snip"]) {
+      if (sel === ".snip") await go(`#/p/${p.id}/mise`);
+      const el = q(sel), cs = getComputedStyle(el), head = el.querySelector(".card-head"), hs = getComputedStyle(head);
+      const pads = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft];
+      check(`design: even padding (${sel})`, new Set(pads).size === 1, pads.join(" "));
+      const hts = [...head.querySelectorAll(".tag-add, .tag-chip, .sizes, .del-x, .mini")].map(x => Math.round(x.getBoundingClientRect().height));
+      check(`design: header controls same height (${sel})`, hts.length && hts.every(h => h === 24), hts.join(","));
+      check(`design: equal space around divider (${sel})`, hs.paddingBottom === hs.marginBottom, `${hs.paddingBottom} / ${hs.marginBottom}`);
+      if (sel === ".snip") await go(`#/p/${p.id}/board`);
+    }
     const rows = qa(".note .card-head")[0].querySelectorAll(".head-row");
     check("note header: grip first, top left", rows[0].firstElementChild?.classList.contains("grip"));
     check("note header: controls flush left", !qa(".note .head-row .spacer, .snip .head-row .spacer").length
       && Math.abs(rows[1].firstElementChild.getBoundingClientRect().left - rows[0].getBoundingClientRect().left) < 2);
     const n = q(`.note[data-card="${a.id}"]`), r = n.getBoundingClientRect(), x0 = a.x, y0 = a.y;
     ptr(n, "pointerdown", r.x + 20, r.bottom - 10); ptr(window, "pointermove", r.x + 120, r.bottom + 40); ptr(window, "pointerup", r.x + 120, r.bottom + 40);
-    check("drag note", Math.round(a.x - x0) === Math.round(100 / ui.zoom) && Math.round(a.y - y0) === Math.round(50 / ui.zoom), `${x0},${y0} → ${a.x},${a.y}`);
+    const g24 = v => Math.round(v / 24) * 24;
+    check("drag note (snaps to 24px grid)", a.x === g24(x0 + 100 / ui.zoom) && a.y === g24(y0 + 50 / ui.zoom) && a.x % 24 === 0 && a.y % 24 === 0, `${x0},${y0} → ${a.x},${a.y}`);
+    check("new notes start on the grid", [b, g].every(c => c.x % 24 === 0 && c.y % 24 === 0), [b, g].map(c => `${c.x},${c.y}`).join(" "));
     const dragged = [a.x, a.y];
-    q('[data-act="tidy"]').click(); await wait();
+    q('[data-act="tidy"]').click(); await wait(); refresh();
     check("tidy", a.x !== dragged[0] || a.y !== dragged[1]);
+    const rects = qa(".note").map(n => ({ x: parseInt(n.style.left), y: parseInt(n.style.top), w: n.offsetWidth, h: n.offsetHeight }));
+    const overlap = (r, s) => r.x < s.x + s.w && s.x < r.x + r.w && r.y < s.y + s.h && s.y < r.y + r.h;
+    check("tidy: no overlaps, on the grid", rects.every((r, i) => rects.every((s, j) => i === j || !overlap(r, s))) && rects.every(r => r.x % 24 === 0 && r.y % 24 === 0), JSON.stringify(rects.map(r => [r.x, r.y])));
+
+    // Packing on made-up notes of mixed sizes and heights.
+    const fake = [["XL", 120], ["S", 300], ["S", 96], ["M", 144], ["S", 96], ["L", 200], ["S", 96], ["M", 72]].map(([size, h], i) => ({ id: "f" + i, size, w: null, fh: h }));
+    packNotes(fake, 1200, c => c.fh);
+    const fr = fake.map(c => ({ x: c.x, y: c.y, w: cardW(c), h: Math.ceil(c.fh / 24) * 24 }));
+    const noOverlap = fr.every((r, i) => fr.every((s, j) => i === j || !overlap({ ...r, w: r.w + 23, h: r.h + 23 }, s)));
+    const tallest = Math.max(...fr.map(r => r.y + r.h)) - 48;
+    let rx = 48, ry = 48, rh = 0; for (const r of fr) { if (rx > 48 && rx + r.w > 48 + 1200) { rx = 48; ry += rh + 24; rh = 0; } rx += r.w + 24; rh = Math.max(rh, r.h); }
+    const rowsHeight = ry + rh - 48;
+    check("tidy packing: no overlaps and at least 24px apart", noOverlap, JSON.stringify(fr.map(r => [r.x, r.y, r.w, r.h])));
+    check("tidy packing: everything on the grid, inside the width", fr.every(r => r.x % 24 === 0 && r.y % 24 === 0 && r.x >= 48 && r.x + r.w <= 48 + 1200));
+    check("tidy packing: tighter than plain rows", tallest < rowsHeight, `${tallest}px vs ${rowsHeight}px`);
     q("#toast-undo").click(); await wait(); refresh();
     check("undo tidy", a.x === dragged[0] && a.y === dragged[1]);
     q(`.note[data-card="${b.id}"] [data-act="size"][data-size="XL"]`).click();
     check("board resize note", q(`.note[data-card="${b.id}"]`).style.width === "600px");
+    // Corner resize: snaps to 24px, matches presets, height only fixed when dragged up/down.
+    const resize = async (c, dx, dy) => {
+      const hd = q(`.note[data-card="${c.id}"] .resize-handle`), hr = hd.getBoundingClientRect();
+      ptr(hd, "pointerdown", hr.x + 8, hr.y + 8); ptr(window, "pointermove", hr.x + 8 + dx, hr.y + 8 + dy); ptr(window, "pointerup", hr.x + 8 + dx, hr.y + 8 + dy); await wait();
+      refresh();
+    };
+    const wA = cardW(a);
+    await resize(a, 50 * ui.zoom, 0);
+    check("resize: width snaps to grid", a.w === Math.round((wA + 50) / 24) * 24 && a.w % 24 === 0 && !a.h, `w ${a.w}, h ${a.h}`);
+    check("resize: custom width keeps nearest size for phones", a.size === (a.w - 360 < 480 - a.w ? "M" : "L"));
+    check("resize: no preset lit for a custom width", !q(`.note[data-card="${a.id}"] .size-btn.on`));
+    await resize(a, (480 - a.w) * ui.zoom, 0);
+    check("resize: landing on a preset width uses the preset", a.size === "L" && a.w === null && q(`.note[data-card="${a.id}"] .size-btn.on`)?.textContent === "L");
+    await resize(a, 0, 100 * ui.zoom);
+    const na = q(`.note[data-card="${a.id}"]`);
+    check("resize: drag down fixes the height", a.h % 24 === 0 && a.h > 0 && na.classList.contains("fixed-h") && Math.round(na.getBoundingClientRect().height / ui.zoom) === a.h, `h ${a.h}`);
+    check("resize: saved", JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === p.id).cards.find(c => c.id === a.id).h === a.h);
+    q(`.note[data-card="${a.id}"] .resize-handle`).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); await wait(); refresh();
+    check("resize: double-click corner fits height to text", a.h === null && !q(`.note[data-card="${a.id}"]`).classList.contains("fixed-h"));
+    await resize(a, 30 * ui.zoom, 0);
+    q(`.note[data-card="${a.id}"] [data-act="size"][data-size="S"]`).click(); await wait();
+    check("resize: preset button clears a custom width", a.size === "S" && a.w === null && q(`.note[data-card="${a.id}"]`).style.width === "240px");
+
+    // Resize all: every note, or only the notes left visible by Sift / tag filter. Undo puts sizes back.
+    const sizesNow = () => p.cards.map(c => `${c.size}${c.w ? ":" + c.w : ""}${c.h ? "h" + c.h : ""}`).join(" ");
+    q('[data-act="resize-menu"]').click(); await wait();
+    check("resize all: menu opens", !q("#resize-menu").hidden && q("#resize-title").textContent === "Set all 3 notes to", q("#resize-title").textContent);
+    key(document.body, "Escape"); await wait();
+    check("resize all: Escape closes menu", q("#resize-menu").hidden);
+    const before3 = sizesNow();
+    q('[data-act="resize-menu"]').click(); await wait();
+    q('#resize-menu [data-size="L"]').click(); await wait(); refresh();
+    check("resize all: all notes set to L", p.cards.every(c => c.size === "L" && !c.w) && qa(".note").every(n => n.style.width === "480px"), sizesNow());
+    q("#toast-undo").click(); await wait(); refresh();
+    check("resize all: Undo", sizesNow() === before3, sizesNow());
+    type(q("#sift"), "faith"); await wait();
+    q('[data-act="resize-menu"]').click(); await wait();
+    check("resize all: menu says shown notes when filtered", q("#resize-title").textContent === "Set the 1 shown note to", q("#resize-title").textContent);
+    q('#resize-menu [data-size="XL"]').click(); await wait(); refresh();
+    const exp = before3.split(" "); exp[p.cards.indexOf(g)] = "XL";
+    check("resize all: only shown notes change", sizesNow() === exp.join(" "), `${before3} → ${sizesNow()}`);
+    q("#toast-undo").click(); await wait(); refresh();
+    type(q("#sift"), ""); await wait();
+    await resize(a, 0, 80 * ui.zoom);
+    q('[data-act="resize-menu"]').click(); await wait();
+    q('#resize-menu [data-size="fit"]').click(); await wait(); refresh();
+    check("resize all: fit height to text", p.cards.every(c => !c.h) && !q(".note.fixed-h"));
+    q('[data-act="resize-menu"]').click(); await wait();
+    q("#sift").click(); await wait();
+    check("resize all: clicking elsewhere closes menu", q("#resize-menu").hidden);
+
     // Board delete: × top right, asks first; dragging from the question doesn't delete.
     const bRow = q(`.note[data-card="${b.id}"] .top-row`);
     check("board delete ×: top right of row 1", bRow.lastElementChild?.dataset.act === "ask-delete"

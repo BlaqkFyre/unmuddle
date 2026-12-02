@@ -14,7 +14,9 @@ A personal web app for note taking and writing preparation. Local folder: `C:\Us
 ## How it's built
 - Plain HTML/CSS/JS, no build step, no dependencies (same style as the owner's other apps). See README for the file list.
 - Read `TODO.md` for the agreed decisions and the phase plan before starting work.
-- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, prefs:{umTagFilter}, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated, tags:[], size:"S|M|L|XL"}], draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. Tags keep the spelling first used in the project and match ignoring capitals.
+- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, prefs:{umTagFilter}, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated, tags:[], size:"S|M|L|XL", w:null|number, h:null|number}], draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. Tags keep the spelling first used in the project and match ignoring capitals.
+- `w` is a custom width from drag-resize (then `size` is the nearest preset, used for phone columns); `h` is a fixed height (null = fits the text). The board is a 24px grid (`UNIT`, `MARGIN` 48, `GAP` 24); positions and sizes snap to it.
+- Design: keep the spacing system in styles.css (`--pad` 12px all round, `--ctl` 24px controls, `--gap`, equal space either side of the note divider). The smoke test measures these.
 - `S` is loaded at the bottom of app.js, after every helper is defined. Don't move `load()` back to the top: it runs `cleanProject()`, which needs the helpers, and `save()` refuses to run while `S` is empty so a failed load can't wipe saved work. A snippet is a "card". The same card is shown in Mise, on the board and in the draft, so editing it anywhere edits it everywhere.
 - `cleanProject()` in app.js checks every project loaded from storage or a backup file. Update it when adding fields.
 - Word export is a hand-built .docx (store-only ZIP in export.js). It was checked by opening the file in Microsoft Word. Keep the XML well-formed.
