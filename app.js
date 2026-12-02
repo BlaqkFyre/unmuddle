@@ -291,7 +291,7 @@ const composeChips = () => ui.composeTags.map(t => `<span class="tag-chip">${esc
 const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="${c.id}">
   <header class="card-head">
     <div class="head-row">${tagsHTML(c)}</div>
-    <div class="head-row">${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span><span class="spacer"></span>${cycleBtn(c)}${sizeBtns(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button></div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button>${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
   </header>
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
   <div class="snip-view" data-act="snip-edit" data-id="${c.id}" title="Click to edit"></div>
@@ -327,8 +327,8 @@ function boardHTML(p, placed) {
 }
 const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;z-index:${c.z}"`}>
   <header class="card-head">
-    <div class="head-row">${tagsHTML(c)}</div>
-    <div class="head-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${inDraft(c, placed)}<span class="spacer"></span>${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button><button class="mini danger" data-act="delete-card" data-id="${c.id}" title="Delete note" aria-label="Delete note">×</button></div>
+    <div class="head-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}</div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button><button class="mini danger" data-act="delete-card" data-id="${c.id}" title="Delete note" aria-label="Delete note">×</button>${inDraft(c, placed)}</div>
   </header>
   <div class="note-text">${esc(c.text)}</div>
 </div>`;

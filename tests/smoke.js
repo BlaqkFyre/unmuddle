@@ -104,6 +104,10 @@ window.unmuddleSmoke = async function () {
     // ---------- Scatterboard ----------
     await go(`#/p/${p.id}/board`);
     check("board shows notes", qa(".note").length === 3, qa(".note").length);
+    const rows = qa(".note .card-head")[0].querySelectorAll(".head-row");
+    check("note header: grip first, top left", rows[0].firstElementChild?.classList.contains("grip"));
+    check("note header: controls flush left", !qa(".note .head-row .spacer, .snip .head-row .spacer").length
+      && Math.abs(rows[1].firstElementChild.getBoundingClientRect().left - rows[0].getBoundingClientRect().left) < 2);
     const n = q(`.note[data-card="${a.id}"]`), r = n.getBoundingClientRect(), x0 = a.x, y0 = a.y;
     ptr(n, "pointerdown", r.x + 20, r.bottom - 10); ptr(window, "pointermove", r.x + 120, r.bottom + 40); ptr(window, "pointerup", r.x + 120, r.bottom + 40);
     check("drag note", Math.round(a.x - x0) === Math.round(100 / ui.zoom) && Math.round(a.y - y0) === Math.round(50 / ui.zoom), `${x0},${y0} → ${a.x},${a.y}`);
