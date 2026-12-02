@@ -15,9 +15,31 @@ window.unmuddleSmoke = async function () {
   const ptr = (target, kind, x, y) => target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y }));
   const visible = sel => qa(sel).filter(e => !e.classList.contains("nomatch") && e.offsetParent !== null);
   const others = () => JSON.stringify(S.projects.filter(p => p.name !== "__smoke__").map(p => [p.id, p.updated, p.cards.length]));
-  const before = others(), prefBefore = S.prefs.umTagFilter;
+  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing;
   let p;
   try {
+    // ---------- Smart number spacing: the rule itself ----------
+    const spacing = [
+      ["4I always thank my God", "4 I always thank my God"],
+      ["5For you were made rich", "5 For you were made rich"],
+      ["knowledge —\n6just as", "knowledge —\n6 just as"],
+      ["1Corinthians 2Tim", "1 Corinthians 2 Tim"],
+      ["1In the beginning", "1 In the beginning"],
+      ["Jesus.5For", "Jesus.5 For"],
+      ["(7so that you", "(7 so that you"],
+      ["5km 2ltr 250ml 3kg 2.5kg 6ft 5in", "5km 2ltr 250ml 3kg 2.5kg 6ft 5in"],
+      ["1st 2nd 3rd 4th 21st", "1st 2nd 3rd 4th 21st"],
+      ["5pm 10am 1990s 3D 4K 2x 5G 100mph", "5pm 10am 1990s 3D 4K 2x 5G 100mph"],
+      ["verse 16a and 16b", "verse 16a and 16b"],
+      ["MP3 H2O COVID19 A4", "MP3 H2O COVID19 A4"],
+      ["2 Peter 3:9 already spaced", "2 Peter 3:9 already spaced"],
+      ["12Then 13and", "12 Then 13 and"],
+      ["", ""],
+    ];
+    const bad = spacing.filter(([inp, want]) => fixNumberSpacing(inp).text !== want).map(([inp]) => `${JSON.stringify(inp)} → ${JSON.stringify(fixNumberSpacing(inp).text)}`);
+    check("number spacing: examples", !bad.length, bad.join("; ") || `${spacing.length} examples`);
+    check("number spacing: counts changes", fixNumberSpacing("4I 5For 5km").count === 2 && fixNumberSpacing("5km").count === 0);
+
     // ---------- Project ----------
     await go("#/");
     const f = q('[data-form="new-project"]'); f.name.value = "__smoke__"; f.requestSubmit(); await wait(100);
@@ -151,13 +173,61 @@ window.unmuddleSmoke = async function () {
     check("unmuddle tag filter off is saved", JSON.parse(localStorage["unmuddle-v1"]).prefs.umTagFilter === !prefBefore);
     q('[data-act="um-tag-toggle"]').click(); await wait();
 
+    // ---------- Smart number spacing in Mise ----------
+    await go(`#/p/${p.id}/mise`);
+    const cbs = q("#mise-split"); if (cbs.checked) cbs.click();
+    const RAW = "1In the beginning 2God created, 5km away on the 3rd day.";
+    q("#mise-input").value = RAW;
+    q('[data-act="mise-add"]').click(); await wait();
+    const ns = p.cards.find(c => c.text.startsWith("1"));
+    check("number spacing on Add", ns?.text === "1 In the beginning 2 God created, 5km away on the 3rd day.", ns?.text);
+    check("number spacing toast", /space after 2 numbers/.test(q("#toast").textContent), q("#toast").textContent);
+    q("#toast-undo").click(); await wait();
+    check("number spacing Undo", p.cards.find(c => c.id === ns.id)?.text === RAW);
+    check("Undo text isn't stored in saved data", !localStorage["unmuddle-v1"].includes("_original"));
+
+    // Paste: fixed as it's pasted, at the cursor, and Undo swaps the original back.
+    const paste = (el, text) => { const dt = new DataTransfer(); dt.setData("text/plain", text); el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); };
+    const mi = q("#mise-input"); mi.value = "Intro: "; mi.focus(); mi.setSelectionRange(7, 7);
+    paste(mi, "4I always 5For you, 2ltr"); await wait();
+    check("number spacing on paste", mi.value === "Intro: 4 I always 5 For you, 2ltr", mi.value);
+    check("paste toast", /Pasted · added a space after 2 numbers/.test(q("#toast").textContent));
+    q("#toast-undo").click(); await wait();
+    check("paste Undo", mi.value === "Intro: 4I always 5For you, 2ltr", mi.value);
+    mi.value = "";
+    paste(mi, "No numbers here 5km"); await wait();
+    check("paste without changes is left to the browser", mi.value === "", "(the app didn't step in)");
+    const et = q(`.snip[data-card="${ns.id}"] .snip-text`); et.focus(); et.setSelectionRange(et.value.length, et.value.length);
+    paste(et, " 6And so"); await wait();
+    check("number spacing on paste into a snippet", p.cards.find(c => c.id === ns.id).text.endsWith(" 6 And so"), p.cards.find(c => c.id === ns.id).text);
+
+    // Switch off: nothing is changed, and the choice is saved.
+    const sw = q("#num-space");
+    check("spacing switch on by default", sw.checked === S.prefs.numberSpacing);
+    if (sw.checked) sw.click();
+    check("spacing switch off is saved", JSON.parse(localStorage["unmuddle-v1"]).prefs.numberSpacing === false);
+    mi.value = ""; mi.focus();
+    paste(mi, "7Now 8then"); await wait();
+    check("switch off: paste left alone", !mi.value.includes("7 Now"), mi.value || "(browser paste)");
+    mi.value = "7Now 8then"; q('[data-act="mise-add"]').click(); await wait();
+    check("switch off: Add left alone", p.cards.some(c => c.text === "7Now 8then"));
+    q("#num-space").click();
+    check("spacing switch back on", JSON.parse(localStorage["unmuddle-v1"]).prefs.numberSpacing === true);
+
+    // Board note: paste while editing.
+    await go(`#/p/${p.id}/board`);
+    q(`.note[data-card="${ns.id}"] [data-act="edit-note"]`).click(); await wait();
+    const ne = q(".note-edit"); ne.setSelectionRange(ne.value.length, ne.value.length);
+    paste(ne, " 9Lastly"); ne.blur(); await wait();
+    check("number spacing on paste into a board note", p.cards.find(c => c.id === ns.id).text.endsWith(" 9 Lastly"));
+
     // ---------- Sift ----------
     if (window.unmuddleSmokeSift) await window.unmuddleSmokeSift({ p, a, b, g, q, qa, check, go, key, type, wait, visible });
   } catch (err) {
     check("no errors", false, err && err.stack || err);
   } finally {
     S.projects = S.projects.filter(x => x.name !== "__smoke__");
-    S.prefs.umTagFilter = prefBefore;
+    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore;
     save();
     await go("#/");
     check("other projects untouched", others() === before);

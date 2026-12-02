@@ -34,7 +34,7 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
   if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
   s.projects = s.projects.map(cleanProject).filter(Boolean);
-  s.prefs = { umTagFilter: true, ...(s.prefs || {}) };
+  s.prefs = { umTagFilter: true, numberSpacing: true, ...(s.prefs || {}) };
   return s;
 }
 let saveTimer;
@@ -76,6 +76,35 @@ const maxZ = p => p.cards.reduce((m, c) => Math.max(m, c.z || 0), 0);
 const cardW = c => SIZES[c.size] || SIZES.M;
 const draftTitle = p => (p.title || "").trim() || p.name;
 const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: (getCard(p, d.card)?.text || "").trim() }).filter(it => it.text);
+
+// ---------- Smart number spacing ----------
+// Pasted verses often lose the space after the verse number ("4I always…", "5For you…").
+// A number glued to the front of a word gets a space, unless the letters are a unit or suffix
+// that normally sits right next to a number (5km, 2ltr, 3rd, 5pm, 1990s, 3D, 16a).
+// Numbers that follow a letter (MP3, H2O, COVID19) are left alone. Matching is exact, so
+// lower-case "in" (5in = inches) is kept but "In" (1In the beginning) gets a space.
+const NUM_KEEP = new Set((
+  // distance, weight, volume
+  "km m cm mm um nm mi yd yds ft in kg g mg mcg ug t lb lbs oz st " +
+  "l lt ltr ltrs litre litres liter liters ml cl dl gal pt qt " +
+  // time, speed, frequency, data, power, screens
+  "ms s sec secs min mins h hr hrs d wk wks mo mos yr yrs y yo am pm " +
+  "mph kph kmh kmph hz khz mhz ghz kb mb gb tb kbps mbps gbps px dpi pt em rem vw vh " +
+  "w kw kwh mw v mv a ma mah db kcal cal c f " +
+  // ordinals, multiples, half-verses and the like
+  "nd rd th x k ish a b c e " +
+  // capitals
+  "D K G M B L V W A F C X KM KG ML MG CM MM KB MB GB TB AM PM BC AD BCE CE HD"
+).split(/\s+/));
+function fixNumberSpacing(text) {
+  let count = 0;
+  const out = String(text).replace(/(?<![\p{L}\p{N}])(\d+)(\p{L}+)/gu, (all, num, word) => {
+    if (NUM_KEEP.has(word)) return all;
+    count++;
+    return `${num} ${word}`;
+  });
+  return { text: out, count };
+}
 
 // ---------- Tags ----------
 // All tags in a project with how many snippets use each, A–Z.
@@ -250,6 +279,7 @@ function miseHTML(p, placed) {
     <div class="composer-row">
       ${swatches(ui.miseColor, "mise-color")}
       <label class="check"><input type="checkbox" id="mise-split" ${ui.split ? "checked" : ""}> Split on blank lines</label>
+      <label class="check" title="When you paste or add text, put a space after a number stuck to a word (4I → 4 I, 5For → 5 For). Units and endings like 5km, 2ltr, 3rd, 5pm, 1990s stay as they are."><input type="checkbox" id="num-space" ${S.prefs.numberSpacing ? "checked" : ""}> Space after verse numbers</label>
       <button class="btn primary" data-act="mise-add">Add to Mise</button>
     </div>
   </section>
@@ -434,14 +464,25 @@ function addSnippets(p, raw) {
   if (!text) return 0;
   const parts = ui.split ? text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean) : [text];
   const t = now(), added = [], tags = ui.composeTags.map(x => canonTag(p, x));
-  let z = maxZ(p);
+  let z = maxZ(p), spaced = 0;
+  const originals = new Map(); // card → text before spacing, for Undo (never saved)
   parts.forEach((txt, i) => {
     const pos = nextSpot(p, SIZES.M, added);
-    const c = { id: uid(), text: txt, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M" };
+    const fix = S.prefs.numberSpacing ? fixNumberSpacing(txt) : { text: txt, count: 0 };
+    spaced += fix.count;
+    const c = { id: uid(), text: fix.text, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M" };
     added.push(c); p.cards.push(c);
+    if (fix.count) originals.set(c, txt);
   });
   touch(p);
-  return parts.length;
+  // Undo puts the text back exactly as typed or pasted (only for snippets not edited since).
+  const undoSpacing = spaced ? () => {
+    let n = 0;
+    for (const [c, orig] of originals) if (p.cards.includes(c) && c.text === fixNumberSpacing(orig).text) { c.text = orig; c.updated = now(); n++; }
+    touch(p); render();
+    toast(n ? "Number spacing undone" : "Couldn't undo: the snippet has changed");
+  } : null;
+  return { count: parts.length, spaced, undoSpacing };
 }
 
 function snapshot(p) {
@@ -631,9 +672,12 @@ document.addEventListener("click", async e => {
     case "mise-add": {
       const tagIn = $("#compose-tag-input");
       if (tagIn?.value.trim()) { addComposeTag(p, tagIn.value); tagIn.value = ""; }
-      const input = $("#mise-input"), n = addSnippets(p, input.value);
+      const input = $("#mise-input"), res = addSnippets(p, input.value), n = res ? res.count : 0;
       if (!n) { input.focus(); toast("Type or paste something first"); break; }
-      render(); $("#mise-input").focus(); toast(n > 1 ? `Added ${n} snippets` : "Added to Mise");
+      render(); $("#mise-input").focus();
+      const msg = n > 1 ? `Added ${n} snippets` : "Added to Mise";
+      if (res.spaced) toast(`${msg} · added a space after ${plural(res.spaced, "number")}`, res.undoSpacing);
+      else toast(msg);
       break;
     }
     case "compose-tag-remove": {
@@ -786,6 +830,7 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", e => {
   if (e.target.id === "mise-split") ui.split = e.target.checked;
+  if (e.target.id === "num-space") { S.prefs.numberSpacing = e.target.checked; save(); }
   if (e.target.id === "draft-title" && !e.target.value.trim()) { e.target.value = route().p?.name || ""; }
 });
 document.addEventListener("keydown", e => {
@@ -800,6 +845,33 @@ document.addEventListener("focusout", e => {
   if (e.target.id === "compose-tag-input" && e.target.value.trim()) { addComposeTag(route().p, e.target.value); e.target.value = ""; }
 });
 window.addEventListener("resize", () => $$(".snip-text").forEach(grow));
+
+// Smart number spacing on paste, in any box where snippet text is written.
+// The fixed text is inserted like a normal paste (so Ctrl+Z works too); the toast's Undo swaps the original back in.
+function insertText(el, text) {
+  el.focus();
+  if (document.execCommand && document.execCommand("insertText", false, text)) return;
+  const s = el.selectionStart, e = el.selectionEnd;
+  el.value = el.value.slice(0, s) + text + el.value.slice(e);
+  el.selectionStart = el.selectionEnd = s + text.length;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+document.addEventListener("paste", e => {
+  const el = e.target;
+  if (!S.prefs.numberSpacing || el.tagName !== "TEXTAREA" || !(el.id === "mise-input" || el.dataset.edit || el.classList.contains("note-edit"))) return;
+  const raw = e.clipboardData?.getData("text/plain");
+  if (!raw) return;
+  const fix = fixNumberSpacing(raw);
+  if (!fix.count) return;
+  e.preventDefault();
+  const start = el.selectionStart;
+  insertText(el, fix.text);
+  toast(`Pasted · added a space after ${plural(fix.count, "number")}`, () => {
+    if (!el.isConnected || el.value.slice(start, start + fix.text.length) !== fix.text) { toast("Couldn't undo: the text has changed"); return; }
+    el.setSelectionRange(start, start + fix.text.length);
+    insertText(el, raw);
+  });
+});
 
 // Restore from a backup file: adds new projects and replaces ones that are newer in the file.
 $("#restore-file").addEventListener("change", async e => {

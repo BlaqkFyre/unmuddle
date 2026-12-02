@@ -8,6 +8,8 @@ Each project goes through three steps:
 2. **Scatterboard** (arrange): every snippet becomes a sticky note on a board. Drag notes around, change their colour, double-click to edit, add new notes, zoom, or *Tidy* them into a grid.
 3. **Unmuddle** (compile): add pieces to the draft, put them in order (drag ⠿ or use the ↑ ↓ buttons), add section headings, and edit. *Read* shows the finished document. Export to **Word (.docx)** or **Markdown (.md)**, or copy it as plain text.
 
+**Space after verse numbers:** when you paste or add text, a number stuck to the front of a word gets a space ("4I always" → "4 I always", "5For" → "5 For"). Units and endings that belong next to a number stay as they are (5km, 2ltr, 250ml, 3rd, 5pm, 1990s, 3D, 16a), and so do numbers after letters (MP3, H2O). A message says how many spaces were added, with **Undo**. Turn it off with the checkbox in the Mise composer, and the app remembers.
+
 **Tags:** every snippet has a header with its tags (click **+ tag**; suggestions come from tags already in the project), its colour and its board size, with the text underneath. Tags typed in the Mise composer go on every new snippet until you remove them. Click tags in the **Tags** bar to filter (**Any** or **All** when you pick more than one). Unmuddle's Pieces list has its own tag filter and **Add all tagged**. You can turn that filter off, and the app remembers.
 
 **Sizes:** S, M, L and XL are 20%, 30%, 40% and 50% of a 1200px-wide board. On a phone the board flows in columns with no sideways scrolling: XL takes the full width, M and L half, S a third.
