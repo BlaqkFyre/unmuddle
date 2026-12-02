@@ -18,6 +18,11 @@ Each project goes through three steps:
 - **Tidy** packs notes of mixed sizes neatly, like a brick wall, with even gaps. Draft pieces come first, in draft order.
 - Notes snap to the grid when you move them, so edges line up.
 
+**Word cloud:** the **☁ Word cloud** button on the Scatterboard slides open a cloud of the most-used words in your notes. Bigger means used more. Click a word to find it on the board, and click it again to clear.
+- Every note is in the cloud by default. The **☁** button on a note leaves it out (or puts it back).
+- **Options › Tags in the cloud** turns a whole tag off. Its notes are left out even if their own ☁ is on, and the tag shows struck through on those notes.
+- **Options › Ignore words** hides words you don't want (e.g. a name that swamps everything). Common filler words, older Bible English (thee, unto, hath…) and numbers are always skipped.
+
 **Sift** (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard. It works together with the tag filter and ignores capitals.
 - Matching notes glow and the matched words are highlighted. In Mise, a matching snippet shows highlighted text: click it to edit.
 - The count ("3 matches in 2 notes") has **‹ ›** buttons to jump from note to note. **Enter** and **Shift+Enter** in the Sift box do the same.

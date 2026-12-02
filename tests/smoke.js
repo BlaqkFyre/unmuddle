@@ -15,7 +15,7 @@ window.unmuddleSmoke = async function () {
   const ptr = (target, kind, x, y) => target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y }));
   const visible = sel => qa(sel).filter(e => !e.classList.contains("nomatch") && e.offsetParent !== null);
   const others = () => JSON.stringify(S.projects.filter(p => p.name !== "__smoke__").map(p => [p.id, p.updated, p.cards.length]));
-  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing;
+  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen;
   let p;
   try {
     // ---------- Smart number spacing: the rule itself ----------
@@ -40,11 +40,34 @@ window.unmuddleSmoke = async function () {
     check("number spacing: examples", !bad.length, bad.join("; ") || `${spacing.length} examples`);
     check("number spacing: counts changes", fixNumberSpacing("4I 5For 5km").count === 2 && fixNumberSpacing("5km").count === 0);
 
+    // ---------- Word cloud: counting ----------
+    const wp = cleanProject({ id: "wc", name: "wc", cards: [
+      { id: "w1", text: "4I always thank my God for you because of the grace of God.\n5For you were made rich in every way." },
+      { id: "w2", text: "God's grace is enough. Grace, grace, GRACE! The 2nd time 5km away." },
+      { id: "w3", text: "Unto thee O Lord, hath the Lord's mercy come? Faith-filled hope.", tags: ["Psalms"] },
+      { id: "w4", text: "Grace grace grace grace grace", cloud: false },
+    ], cloudIgnore: ["rich"] });
+    const wc = cloudWords(wp), W = k => wc.words.find(w => w.key === k);
+    check("cloud: counts words across notes", W("grace")?.n === 5 && W("grace").notes === 2, JSON.stringify(W("grace")));
+    check("cloud: capitals merge, common spelling shown", W("grace").word === "grace" && W("god")?.word === "God" && W("god").n === 3, JSON.stringify(W("god")));
+    check("cloud: possessive counts as the word", W("lord")?.n === 2 && !W("lord's") && !W("god's"));
+    check("cloud: filler and old English skipped", !["the", "for", "you", "of", "unto", "thee", "hath", "were", "is"].some(W));
+    check("cloud: numbers and verse numbers never show", !wc.words.some(w => /\d/.test(w.word)) && !W("i") && !W("nd") && !W("km"));
+    check("cloud: hyphenated words kept whole", !!W("faith-filled"));
+    check("cloud: ignore list", !W("rich") && !!W("thank"));
+    check("cloud: note turned off is left out", wc.notes === 3);
+    wp.cloudOffTags = ["psalms"];
+    check("cloud: tag turned off leaves its notes out", cloudWords(wp).notes === 2 && !cloudWords(wp).words.some(w => w.key === "lord") && cloudReason(wp, wp.cards[2]) === "Psalms");
+    check("cloud: most used first", wc.words[0].key === "grace");
+    const tp = S.projects.find(x => x.name === "Test");
+    if (tp) check("cloud: real verses (read only)", cloudWords(tp).words.length > 0, cloudWords(tp).words.slice(0, 8).map(w => `${w.word} ${w.n}`).join(", "));
+
     // ---------- Project ----------
     await go("#/");
     const f = q('[data-form="new-project"]'); f.name.value = "__smoke__"; f.requestSubmit(); await wait(100);
     p = S.projects.find(x => x.name === "__smoke__");
     check("create project", p && location.hash.includes(p.id));
+    check("new project has every field", JSON.stringify(Object.keys(p).sort()) === JSON.stringify(Object.keys(cleanProject({ id: "x" })).sort()), Object.keys(p).join(","));
     const cards = () => p.cards;
 
     // ---------- Mise ----------
@@ -127,7 +150,7 @@ window.unmuddleSmoke = async function () {
       const el = q(sel), cs = getComputedStyle(el), head = el.querySelector(".card-head"), hs = getComputedStyle(head);
       const pads = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft];
       check(`design: even padding (${sel})`, new Set(pads).size === 1, pads.join(" "));
-      const hts = [...head.querySelectorAll(".tag-add, .tag-chip, .sizes, .del-x, .mini")].map(x => Math.round(x.getBoundingClientRect().height));
+      const hts = [...head.querySelectorAll(".tag-add, .tag-chip, .sizes, .del-x, .mini, .cloud-btn")].map(x => Math.round(x.getBoundingClientRect().height));
       check(`design: header controls same height (${sel})`, hts.length && hts.every(h => h === 24), hts.join(","));
       check(`design: equal space around divider (${sel})`, hs.paddingBottom === hs.marginBottom, `${hs.paddingBottom} / ${hs.marginBottom}`);
       if (sel === ".snip") await go(`#/p/${p.id}/board`);
@@ -213,6 +236,58 @@ window.unmuddleSmoke = async function () {
     q('[data-act="resize-menu"]').click(); await wait();
     q("#sift").click(); await wait();
     check("resize all: clicking elsewhere closes menu", q("#resize-menu").hidden);
+
+    // Word cloud panel: opens and closes (remembered), click a word to find it, updates when notes change.
+    if (S.prefs.cloudOpen) q('[data-act="cloud-toggle"]').click();
+    check("cloud panel: closed by default", !q("#cloud-panel").classList.contains("open") && q("#cloud-panel").hasAttribute("inert"));
+    q('[data-act="cloud-toggle"]').click(); await wait(350);
+    check("cloud panel: opens, and that's remembered", q("#cloud-panel").classList.contains("open") && JSON.parse(localStorage["unmuddle-v1"]).prefs.cloudOpen === true && q('[data-act="cloud-toggle"]').classList.contains("on"));
+    check("cloud panel: content laid out and usable", q("#cloud-panel .cloud-card").offsetHeight > 60 && !q("#cloud-panel").hasAttribute("inert"), q("#cloud-panel .cloud-card").offsetHeight);
+    const cw = k => qa(".cloud-word").find(x => x.dataset.word.toLowerCase() === k);
+    check("cloud panel: shows the words", !!cw("grace") && !!cw("faith") && !cw("the"), qa(".cloud-word").map(x => x.textContent).join(" "));
+    cw("grace").click(); await wait();
+    check("cloud word: click finds it on the board", q("#sift").value === "grace" && ui.wholeWord && qa(".note.match").length === 2 && !!q(".note.current") && cw("grace").classList.contains("on"), q("#sift-nav").textContent);
+    cw("grace").click(); await wait();
+    check("cloud word: click again clears", q("#sift").value === "" && !q(".note.match") && !cw("grace").classList.contains("on"));
+    ui.wholeWord = false; render(); await wait();
+    q(`.note[data-card="${b.id}"] [data-act="edit-note"]`).click(); await wait();
+    const be = q(".note-edit"); type(be, be.value + " zebra zebra"); be.dispatchEvent(new FocusEvent("blur")); await wait(); // (.blur() does nothing in a background tab)
+    check("cloud panel: updates when a note changes", !!cw("zebra") && cw("zebra").title.startsWith("zebra: 2 times in 1 note"), cw("zebra")?.title);
+
+    // ☁ on each note: on by default; turning it off leaves the note's words out.
+    check("note ☁: on by default", qa(".note .cloud-btn").length === 3 && qa(".note .cloud-btn").every(x => x.classList.contains("on") && x.getAttribute("aria-pressed") === "true"));
+    q(`.note[data-card="${b.id}"] .cloud-btn`).click(); await wait(); refresh();
+    check("note ☁: turn off leaves its words out", b.cloud === false && !cw("zebra") && /from 2 of 3 notes/.test(q("#cloud-summary").textContent) && q(`.note[data-card="${b.id}"] .cloud-btn`).classList.contains("off"), q("#cloud-summary").textContent);
+    check("note ☁: saved", JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === p.id).cards.find(c => c.id === b.id).cloud === false);
+    q(`.note[data-card="${b.id}"] .cloud-btn`).click(); await wait(); refresh();
+    check("note ☁: turn back on", b.cloud === true && !!cw("zebra"));
+    await go(`#/p/${p.id}/mise`);
+    q(`.snip[data-card="${a.id}"] .cloud-btn`).click(); await wait(); refresh();
+    check("note ☁: also on Mise snippets", a.cloud === false && q(`.snip[data-card="${a.id}"] .cloud-btn`).classList.contains("off"));
+    q(`.snip[data-card="${a.id}"] .cloud-btn`).click(); await wait(); refresh();
+    await go(`#/p/${p.id}/board`);
+
+    // Tags in the cloud (Options): a tag turned off leaves its notes out, and wins over the note's own ☁.
+    q(".cloud-options summary").click(); await wait();
+    check("cloud options: open", q(".cloud-options").open && qa('[data-act="cloud-tag"]').length === 2, qa('[data-act="cloud-tag"]').map(x => x.textContent).join(","));
+    q('[data-act="cloud-tag"][data-tag="grace"]').click(); await wait(); refresh();
+    check("cloud tag off: its notes are left out", p.cloudOffTags.includes("grace") && /from 1 of 3 notes/.test(q("#cloud-summary").textContent) && !cw("alpha") && !!cw("beta"), q("#cloud-summary").textContent);
+    check("cloud tag off: options stay open after the change", q(".cloud-options").open);
+    check("cloud tag off: tag struck through on its notes", qa(`.note[data-card="${a.id}"] .tag-chip.cloud-off`).length === 1 && !q(`.note[data-card="${b.id}"] .tag-chip.cloud-off`));
+    const aBtn = () => q(`.note[data-card="${a.id}"] .cloud-btn`);
+    check("cloud tag off: note ☁ shows it's off because of the tag", aBtn().classList.contains("by-tag") && /tag “Grace”/.test(aBtn().title) && a.cloud === true, aBtn().title);
+    aBtn().click(); await wait(); refresh();
+    check("cloud tag off: the tag wins (note click explains, changes nothing)", a.cloud === true && /Left out because the tag “Grace” is off/.test(q("#toast").textContent) && inCloud(p, a) === false);
+    q('[data-act="cloud-tag"][data-tag="grace"]').click(); await wait(); refresh();
+    check("cloud tag back on", !p.cloudOffTags.length && /from 3 of 3 notes/.test(q("#cloud-summary").textContent) && aBtn().classList.contains("on"));
+
+    // Ignore words.
+    const ig = q("#cloud-ignore"); ig.value = "faith, Zebra"; key(ig, "Enter"); await wait();
+    check("cloud ignore: words added and hidden", p.cloudIgnore.join() === "faith,zebra" && !cw("faith") && !cw("zebra") && qa('[data-act="cloud-unignore"]').length === 2);
+    check("cloud ignore: focus stays in the box for the next word", document.activeElement?.id === "cloud-ignore" || !document.hasFocus());
+    q('[data-act="cloud-unignore"][data-word="faith"]').click(); await wait();
+    check("cloud ignore: remove brings the word back", !!cw("faith") && p.cloudIgnore.join() === "zebra");
+    check("cloud settings saved with the project", JSON.stringify(JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === p.id).cloudIgnore) === '["zebra"]');
 
     // Board delete: × top right, asks first; dragging from the question doesn't delete.
     const bRow = q(`.note[data-card="${b.id}"] .top-row`);
@@ -325,7 +400,7 @@ window.unmuddleSmoke = async function () {
     await go(`#/p/${p.id}/board`);
     q(`.note[data-card="${ns.id}"] [data-act="edit-note"]`).click(); await wait();
     const ne = q(".note-edit"); ne.setSelectionRange(ne.value.length, ne.value.length);
-    paste(ne, " 9Lastly"); ne.blur(); await wait();
+    paste(ne, " 9Lastly"); ne.dispatchEvent(new FocusEvent("blur")); await wait();
     check("number spacing on paste into a board note", p.cards.find(c => c.id === ns.id).text.endsWith(" 9 Lastly"));
 
     // ---------- Sift ----------
@@ -334,7 +409,8 @@ window.unmuddleSmoke = async function () {
     check("no errors", false, err && err.stack || err);
   } finally {
     S.projects = S.projects.filter(x => x.name !== "__smoke__");
-    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore;
+    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore;
+    ui.sift = ""; ui.wholeWord = false; ui.currentId = null;
     save();
     await go("#/");
     check("other projects untouched", others() === before);

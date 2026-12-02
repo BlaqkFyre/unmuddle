@@ -40,7 +40,7 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
   if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
   s.projects = s.projects.map(cleanProject).filter(Boolean);
-  s.prefs = { umTagFilter: true, numberSpacing: true, ...(s.prefs || {}) };
+  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, ...(s.prefs || {}) };
   return s;
 }
 let saveTimer;
@@ -68,6 +68,7 @@ function cleanProject(p) {
     x: Number.isFinite(c.x) ? c.x : MARGIN + (i % 4) * (SIZES.S + GAP), y: Number.isFinite(c.y) ? c.y : MARGIN + Math.floor(i / 4) * (NOTE_H + GAP),
     z: Number.isFinite(c.z) ? c.z : i + 1, created: Number(c.created) || now(), updated: Number(c.updated) || now(),
     tags: cleanTags(c.tags),
+    cloud: c.cloud !== false, // in the word cloud unless turned off
     size: SIZES[c.size] ? c.size : "S", // notes from before sizes existed were about S width
     w: Number.isFinite(c.w) && c.w >= MIN_W && c.w <= MAX_W ? snap(c.w) : null, // custom width from drag-resize
     h: Number.isFinite(c.h) && c.h >= MIN_H && c.h <= MAX_H ? snap(c.h) : null, // fixed height from drag-resize (null = fits the text)
@@ -75,7 +76,10 @@ function cleanProject(p) {
   const ids = new Set(cards.map(c => c.id));
   const draft = (Array.isArray(p.draft) ? p.draft : []).filter(d => d && d.id && (d.kind === "heading" || (d.kind === "card" && ids.has(d.card))))
     .map(d => d.kind === "heading" ? { id: String(d.id), kind: "heading", text: String(d.text ?? "") } : { id: String(d.id), kind: "card", card: String(d.card) });
-  return { id: String(p.id), name: String(p.name || "Untitled project"), title: String(p.title ?? ""), created: Number(p.created) || now(), updated: Number(p.updated) || now(), cards, draft };
+  const lowerList = list => [...new Set((Array.isArray(list) ? list : []).map(x => normTag(x).toLowerCase()).filter(Boolean))];
+  return { id: String(p.id), name: String(p.name || "Untitled project"), title: String(p.title ?? ""), created: Number(p.created) || now(), updated: Number(p.updated) || now(), cards, draft,
+    cloudOffTags: lowerList(p.cloudOffTags), // tags whose notes are left out of the word cloud
+    cloudIgnore: lowerList(p.cloudIgnore) }; // extra words the word cloud skips
 }
 
 const getCard = (p, id) => p.cards.find(c => c.id === id);
@@ -112,6 +116,47 @@ function fixNumberSpacing(text) {
     return `${num} ${word}`;
   });
   return { text: out, count };
+}
+
+// ---------- Word cloud ----------
+// Words that carry little meaning on their own, including older Bible English. Users can add more per project.
+const CLOUD_STOP = new Set(`a about above after again against all also am an and any are aren't as at be because been before being below
+between both but by can can't cannot could couldn't did didn't do does doesn't doing don't down during each either even ever every few for from
+further had hadn't has hasn't have haven't having he he'd he'll he's her here here's hers herself him himself his how how's however i i'd i'll
+i'm i've if in into is isn't it it's its itself just let let's may me might more most much must mustn't my myself neither no nor not now of off
+on once one only or other ought our ours ourselves out over own same say says said shall shan't she she'd she'll she's should shouldn't so some
+such than that that's the their theirs them themselves then there there's these they they'd they'll they're they've this those though through
+thus to too under until up upon us very was wasn't we we'd we'll we're we've were weren't what what's when when's where where's whether which
+while who who's whom whose why why's will with within without won't would wouldn't yet you you'd you'll you're you've your yours yourself
+yourselves thee thou thy thine ye unto hath doth saith shalt wilt art hast didst canst hither thither whence wherefore therefore yea nay lo`.split(/\s+/));
+const CLOUD_MAX = 60;
+// Why a note is or isn't in the cloud: "on", "note" (turned off on the note) or the name of a tag that's turned off.
+function cloudReason(p, c) {
+  const offTag = c.tags.find(t => p.cloudOffTags.includes(t.toLowerCase()));
+  if (offTag) return offTag; // a tag turned off wins over the note's own setting
+  return c.cloud === false ? "note" : "on";
+}
+const inCloud = (p, c) => cloudReason(p, c) === "on";
+// Count words across the notes in the cloud. Numbers are skipped (so verse numbers never show),
+// "God's" counts as "God", capitals don't split a word, and the spelling shown is the most common one.
+function cloudWords(p) {
+  const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore), m = new Map();
+  for (const c of notes) {
+    const seen = new Set();
+    for (let w of c.text.match(/\p{L}+(?:['’-]\p{L}+)*/gu) || []) {
+      w = w.replace(/['’]s$/iu, "");
+      const k = w.toLowerCase();
+      if ([...k].length < 3 || CLOUD_STOP.has(k) || CLOUD_STOP.has(k.replace(/’/g, "'")) || ignore.has(k)) continue;
+      let e = m.get(k);
+      if (!e) m.set(k, e = { key: k, n: 0, notes: 0, forms: new Map() });
+      e.n++; e.forms.set(w, (e.forms.get(w) || 0) + 1);
+      if (!seen.has(k)) { seen.add(k); e.notes++; }
+    }
+  }
+  const words = [...m.values()].map(e => ({ key: e.key, n: e.n, notes: e.notes,
+    word: [...e.forms].sort((a, b) => b[1] - a[1] || (a[0] === a[0].toLowerCase() ? -1 : 1))[0][0] }))
+    .sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, CLOUD_MAX);
+  return { words, notes: notes.length };
 }
 
 // ---------- Tags ----------
@@ -260,7 +305,8 @@ const cycleBtn = c => `<button class="swatch cycle c-${c.color}" data-act="cycle
 const inDraft = (c, placed) => placed.has(c.id) ? `<span class="pill" title="This snippet is in the Unmuddle draft">In draft</span>` : "";
 const sizeBtns = c => `<span class="sizes" role="group" aria-label="Note size on the board">${Object.keys(SIZES).map(s => `<button class="size-btn ${c.size === s && !c.w ? "on" : ""}" data-act="size" data-size="${s}" data-id="${c.id}" title="Board size ${s}">${s}</button>`).join("")}</span>`;
 // A snippet's tags, each removable, plus "+ tag".
-const tagsHTML = c => `<span class="tags" data-tags="${c.id}">${c.tags.map(t => `<span class="tag-chip">${esc(t)}<button class="tag-x" data-act="tag-remove" data-id="${c.id}" data-tag="${esc(t)}" title="Remove tag" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("")}<button class="tag-add" data-act="tag-add" data-id="${c.id}">+ tag</button></span>`;
+const tagOffInCloud = t => !!route().p?.cloudOffTags.includes(t.toLowerCase());
+const tagsHTML = c => `<span class="tags" data-tags="${c.id}">${c.tags.map(t => `<span class="tag-chip ${tagOffInCloud(t) ? "cloud-off" : ""}" ${tagOffInCloud(t) ? `title="This tag is turned off in the word cloud"` : ""}>${esc(t)}<button class="tag-x" data-act="tag-remove" data-id="${c.id}" data-tag="${esc(t)}" title="Remove tag" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("")}<button class="tag-add" data-act="tag-add" data-id="${c.id}">+ tag</button></span>`;
 const tagsReadOnly = c => c.tags.length ? `<span class="tags">${c.tags.map(t => `<span class="tag-chip ro">${esc(t)}</span>`).join("")}</span>` : "";
 
 // Tag filter bar. scope "main" filters Mise and the board; "um" filters Unmuddle's Pieces.
@@ -302,7 +348,7 @@ const composeChips = () => ui.composeTags.map(t => `<span class="tag-chip">${esc
 const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="${c.id}">
   <header class="card-head">
     <div class="head-row top-row">${tagsHTML(c)}${delBtn(c)}</div>
-    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
   </header>
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
   <div class="snip-view" data-act="snip-edit" data-id="${c.id}" title="Click to edit"></div>
@@ -319,18 +365,21 @@ function boardSize(p) {
 const readingOrder = p => [...p.cards].sort((a, b) => Math.floor(a.y / 120) - Math.floor(b.y / 120) || a.x - b.x);
 function boardHTML(p, placed) {
   if (isPhone()) {
-    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}</div>
+    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}${cloudToggleHTML()}</div>
     <div class="board-tags">${tagBarHTML(p, "main")}</div>
+    ${cloudHTML(p)}
     <div class="board-flow" id="board-flow">${p.cards.length ? readingOrder(p).map(c => boardNote(c, placed, true)).join("") : `<p class="empty">No notes yet. Add snippets in Mise or tap + Note.</p>`}</div>`;
   }
   const { w, h } = boardSize(p), z = ui.zoom;
   return `<div class="toolbar">${siftHTML()}
     <button class="btn" data-act="board-add">+ Note</button>
     ${resizeAllHTML()}
-    <button class="btn" data-act="tidy" title="Line notes up in rows: draft order first, then the rest">Tidy</button>
+    <button class="btn" data-act="tidy" title="Pack notes neatly: draft order first, then the rest">Tidy</button>
+    ${cloudToggleHTML()}
     <span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>
   </div>
   <div class="board-tags">${tagBarHTML(p, "main")}</div>
+  ${cloudHTML(p)}
   <div class="board-wrap" id="board-wrap">
     <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${UNIT * z}px ${UNIT * z}px;background-position:${-UNIT / 2 * z}px ${-UNIT / 2 * z}px">
       <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
@@ -340,7 +389,7 @@ function boardHTML(p, placed) {
 const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""} ${!flow && c.h ? "fixed-h" : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;${c.h ? `height:${c.h}px;` : ""}z-index:${c.z}"`}>
   <header class="card-head">
     <div class="head-row top-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}${delBtn(c)}</div>
-    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
   <div class="note-text">${esc(c.text)}</div>
   ${flow ? "" : `<span class="resize-handle" title="Drag to resize · double-click to fit height to the text" aria-hidden="true"></span>`}
@@ -359,6 +408,47 @@ function visibleCards(p) {
   return p.cards.filter(c => (!re || countMatches(c.text, re) > 0) && tagMatch(c, ui.tags, ui.tagMode));
 }
 function closeMenus() { $$(".menu").forEach(m => { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }); }
+
+// --- Word cloud panel (slides open above the board) ---
+const cloudToggleHTML = () => `<button class="btn ${S.prefs.cloudOpen ? "on" : ""}" data-act="cloud-toggle" aria-expanded="${S.prefs.cloudOpen}" aria-controls="cloud-panel">☁ Word cloud</button>`;
+function cloudHTML(p) {
+  // Phones get the top 30 words at a smaller scale, so the whole cloud fits without scrolling inside it.
+  const phone = isPhone(), all = cloudWords(p), notes = all.notes, words = phone ? all.words.slice(0, 30) : all.words;
+  const hi = words[0]?.n || 1, lo = words[words.length - 1]?.n || 1, range = phone ? 1.05 : 1.45;
+  const active = ui.wholeWord ? ui.sift.trim().toLowerCase() : "";
+  // Biggest words in the middle, smaller ones spreading out to both sides.
+  const ordered = [];
+  words.forEach((w, i) => (i % 2 ? ordered.push(w) : ordered.unshift(w)));
+  const cloud = ordered.map(w => {
+    const t = hi === lo ? 1 : Math.sqrt((w.n - lo) / (hi - lo)); // 0 (least used) … 1 (most used)
+    const tier = t > .66 ? 3 : t > .33 ? 2 : 1;
+    return `<button class="cloud-word w${tier} ${w.key === active ? "on" : ""}" style="font-size:${(.85 + t * range).toFixed(2)}rem" data-act="cloud-word" data-word="${esc(w.word)}" title="${esc(w.word)}: ${w.n === 1 ? "once" : w.n + " times"} in ${plural(w.notes, "note")}. Click to find it.">${esc(w.word)}</button>`;
+  }).join("");
+  const tags = projectTags(p), ign = p.cloudIgnore;
+  return `<section class="cloud-panel ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
+    <header class="cloud-head"><h2>Word cloud</h2><span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
+    <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words to show. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
+    <details class="cloud-options" ${ui.cloudOpts ? "open" : ""}><summary>Options</summary>
+      <div class="opt-row"><span class="opt-label">Tags in the cloud</span>
+        ${tags.length ? tags.map(t => { const on = !p.cloudOffTags.includes(t.key); return `<button class="tag-chip filter ${on ? "on" : "struck"}" data-act="cloud-tag" data-tag="${esc(t.key)}" aria-pressed="${on}" title="${on ? "Click to leave this tag's notes out" : "Left out. Click to include"}">${esc(t.name)}</button>`; }).join("") : `<span class="muted small">No tags yet</span>`}</div>
+      <div class="opt-row"><span class="opt-label">Ignore words</span>
+        ${ign.map(w => `<span class="tag-chip">${esc(w)}<button class="tag-x" data-act="cloud-unignore" data-word="${esc(w)}" aria-label="Stop ignoring ${esc(w)}">×</button></span>`).join("")}
+        <input class="tag-input" id="cloud-ignore" placeholder="+ word" maxlength="40" aria-label="Add a word for the cloud to ignore"></div>
+    </details>
+  </div></div></section>`;
+}
+// ☁ on each note: in the cloud, turned off on the note, or left out because one of its tags is off.
+function cloudBtn(c) {
+  const p = route().p, why = p ? cloudReason(p, c) : "on";
+  const title = why === "on" ? "In the word cloud. Click to leave this note out"
+    : why === "note" ? "Left out of the word cloud. Click to include it"
+    : `Left out because the tag “${why}” is off in the word cloud`;
+  return `<button class="cloud-btn ${why === "on" ? "on" : why === "note" ? "off" : "off by-tag"}" data-act="cloud-note" data-id="${c.id}" aria-pressed="${why === "on"}" title="${esc(title)}" aria-label="${esc(title)}">☁</button>`;
+}
+function refreshCloud(p) {
+  const panel = $("#cloud-panel");
+  if (panel) panel.outerHTML = cloudHTML(p);
+}
 
 // --- Unmuddle ---
 function unmuddleHTML(p, placed) {
@@ -538,6 +628,8 @@ function refreshTags(p, id) {
   const dl = $("#tag-options");
   if (dl) dl.innerHTML = all.map(t => `<option value="${esc(t.name)}">`).join("");
   applyFilters();
+  refreshCloud(p); // a note's tags decide whether it's in the cloud
+  $$(".cloud-btn").forEach(btn => { const c = getCard(p, btn.dataset.id); if (c) btn.outerHTML = cloudBtn(c); });
 }
 // "+ tag" turns into a small input. Enter or comma adds the tag and keeps it open for another; Esc or clicking away closes it.
 function openTagInput(p, id) {
@@ -693,9 +785,9 @@ function editNote(p, id) {
   ta.addEventListener("input", () => { c.text = ta.value; c.updated = now(); grow(ta); touch(p, true); });
   ta.addEventListener("keydown", e => { if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) ta.blur(); });
   ta.addEventListener("blur", () => {
-    if (!c.text.trim() && !c.tags.length) { p.cards = p.cards.filter(x => x !== c); p.draft = p.draft.filter(d => d.card !== c.id); touch(p); note.remove(); return; }
+    if (!c.text.trim() && !c.tags.length) { p.cards = p.cards.filter(x => x !== c); p.draft = p.draft.filter(d => d.card !== c.id); touch(p); note.remove(); refreshCloud(p); return; }
     const d = document.createElement("div"); d.className = "note-text"; d.textContent = c.text;
-    ta.replaceWith(d); touch(p); applyFilters();
+    ta.replaceWith(d); touch(p); applyFilters(); refreshCloud(p);
   });
 }
 
@@ -877,6 +969,38 @@ document.addEventListener("click", async e => {
       break;
     }
     case "edit-note": editNote(p, b.dataset.id); break;
+
+    // ----- Word cloud -----
+    case "cloud-toggle": {
+      S.prefs.cloudOpen = !S.prefs.cloudOpen; save();
+      const panel = $("#cloud-panel");
+      panel.classList.toggle("open", S.prefs.cloudOpen); panel.toggleAttribute("inert", !S.prefs.cloudOpen);
+      b.classList.toggle("on", S.prefs.cloudOpen); b.setAttribute("aria-expanded", S.prefs.cloudOpen);
+      break;
+    }
+    case "cloud-word": { // find the word on the board; clicking the same word again clears the search
+      const w = b.dataset.word, same = ui.wholeWord && ui.sift.trim().toLowerCase() === w.toLowerCase();
+      ui.sift = same ? "" : w; ui.wholeWord = true; ui.currentId = null;
+      render();
+      if (!same) siftJump(1);
+      break;
+    }
+    case "cloud-note": {
+      const c = getCard(p, b.dataset.id); if (!c) break;
+      const why = cloudReason(p, c);
+      if (why !== "on" && why !== "note") { toast(`Left out because the tag “${why}” is off. Turn it back on in Word cloud › Options.`); break; }
+      c.cloud = why === "note"; c.updated = now(); touch(p);
+      b.outerHTML = cloudBtn(c);
+      refreshCloud(p);
+      break;
+    }
+    case "cloud-tag": {
+      const k = b.dataset.tag, off = p.cloudOffTags.includes(k);
+      p.cloudOffTags = off ? p.cloudOffTags.filter(t => t !== k) : [...p.cloudOffTags, k];
+      touch(p); render();
+      break;
+    }
+    case "cloud-unignore": p.cloudIgnore = p.cloudIgnore.filter(w => w !== b.dataset.word); touch(p); refreshCloud(p); $("#cloud-ignore")?.focus(); break;
     case "resize-menu": {
       const menu = $("#resize-menu"), open = menu.hidden;
       closeMenus();
@@ -953,7 +1077,7 @@ document.addEventListener("submit", e => {
   e.preventDefault();
   const name = new FormData(e.target).get("name").trim();
   if (!name) return;
-  const p = { id: uid(), name: name.slice(0, 120), title: "", created: now(), updated: now(), cards: [], draft: [] };
+  const p = cleanProject({ id: uid(), name: name.slice(0, 120) }); // fills in every field a project needs
   S.projects.push(p); save();
   location.hash = `#/p/${p.id}/mise`;
 });
@@ -974,6 +1098,12 @@ document.addEventListener("change", e => {
 document.addEventListener("keydown", e => {
   if (e.target.id === "mise-input" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('[data-act="mise-add"]').click(); }
   if (e.target.id === "sift" && e.key === "Enter") { e.preventDefault(); siftJump(e.shiftKey ? -1 : 1); }
+  if (e.target.id === "cloud-ignore" && (e.key === "Enter" || e.key === ",")) { // add word(s) for the cloud to skip
+    e.preventDefault();
+    const p = route().p, add = e.target.value.split(/[,\s]+/).map(w => normTag(w).toLowerCase()).filter(w => w && !p.cloudIgnore.includes(w));
+    if (add.length) { p.cloudIgnore.push(...add); touch(p); refreshCloud(p); $("#cloud-ignore")?.focus(); }
+    else e.target.value = "";
+  }
   if (e.target.id === "compose-tag-input" && (e.key === "Enter" || e.key === ",")) {
     e.preventDefault();
     if (addComposeTag(route().p, e.target.value)) e.target.value = "";
@@ -983,6 +1113,8 @@ document.addEventListener("focusout", e => {
   if (e.target.id === "compose-tag-input" && e.target.value.trim()) { addComposeTag(route().p, e.target.value); e.target.value = ""; }
 });
 window.addEventListener("resize", () => $$(".snip-text").forEach(grow));
+// Remember whether the word cloud's Options are open while you work.
+document.addEventListener("toggle", e => { if (e.target.classList?.contains("cloud-options")) ui.cloudOpts = e.target.open; }, true);
 
 // Smart number spacing on paste, in any box where snippet text is written.
 // The fixed text is inserted like a normal paste (so Ctrl+Z works too); the toast's Undo swaps the original back in.

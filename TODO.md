@@ -14,7 +14,9 @@
 2. [x] **Sift highlighting:** glow on matching notes, highlight the word inside the note (in Mise, show highlighted text while sifting, click to edit), match count with ‹ › to jump between matches (Enter / Shift+Enter), whole-word toggle. Also fixed: `_` and `*` inside words (snake_case, `__name__`, 2*3*4) are no longer turned into italics.
 3. [x] **Smart number spacing** (see decisions). `fixNumberSpacing()` and the `NUM_KEEP` list in app.js. Runs on Add in Mise and on paste into the Mise box, snippet boxes, board notes and draft pieces. The switch is "Space after verse numbers" in the Mise composer, saved in `S.prefs.numberSpacing`. Existing snippets aren't changed.
 4. [x] **Resizing:** corner drag-resize that snaps to the 24px grid (live size badge; height only fixed when dragged up/down; double-click the corner to fit height to the text), Resize all (all or filtered notes, with Undo), smarter Tidy that packs mixed sizes (skyline masonry, `packNotes()`). Also a design pass: 12px padding all round, 24px header controls, equal space around the divider, notes snap to the board grid.
-5. [ ] **Word cloud** (see decisions), with stop words, verse-number stripping and a project ignore list.
+5. [x] **Word cloud** (see decisions), with stop words (incl. older Bible English), verse-number stripping and a project ignore list. `cloudWords()`, `cloudReason()`, `cloudHTML()` in app.js. Panel open/closed is remembered (`S.prefs.cloudOpen`); per-note `card.cloud`, per-project `cloudOffTags` and `cloudIgnore`. Phones show the top 30 words without inner scrolling.
+
+All five phases are done.
 
 ## Ideas for later
 - A "Fix number spacing" action for snippets added before phase 3.
