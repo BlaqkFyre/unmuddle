@@ -102,6 +102,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 .snip { background: var(--c); border-radius: 12px; padding: .5rem .8rem .6rem; box-shadow: var(--shadow); margin-bottom: .6rem; }
 .snip-text { display: block; width: 100%; border: 0; background: transparent; resize: none; overflow: hidden; outline: none; min-height: 1.6em; line-height: 1.5; padding: 0; }
 .mise-list .nomatch { display: none; }
+.snip-view { display: none; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; cursor: text; }
+.snip.sifting .snip-view { display: block; }
+.snip.sifting .snip-text { display: none; }
 
 /* ---------- Scatterboard ---------- */
 .view-board { max-width: none; padding: 0; }
@@ -118,6 +121,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 .note-text:empty::before { content: "Empty note"; color: var(--muted); font-style: italic; }
 .note-edit { display: block; width: 100%; border: 0; background: transparent; padding: 0; resize: none; outline: none; font-size: .92rem; min-height: 90px; user-select: text; -webkit-user-select: text; cursor: text; }
 .grip { color: var(--muted); font-size: .9rem; cursor: grab; }
+
+/* ---------- Sift highlighting ---------- */
+.note.match, .snip.match { box-shadow: 0 0 0 2px var(--accent), 0 0 16px 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+.note.match.current, .snip.match.current { box-shadow: 0 0 0 3px var(--accent), 0 0 0 6px var(--accent-soft), 0 0 22px 4px color-mix(in srgb, var(--accent) 55%, transparent); }
+.sift-nav { display: inline-flex; align-items: center; gap: .3rem; flex: none; }
+.sift-nav:empty { display: none; }
+.sift-nav .btn.sq { width: 34px; min-height: 34px; font-size: 1.1rem; }
+mark { background: #ffd54a; color: #1d2327; border-radius: 3px; padding: 0 .08em; box-shadow: 0 0 0 1px rgba(0,0,0,.15); }
+[data-theme="dark"] mark { background: #ffcf33; color: #111; }
 
 /* Phone board: notes flow in a 6-unit grid (S = 3 per row, M/L = 2, XL = 1). No sideways scrolling. */
 .board-flow { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .55rem; padding: .7rem; background: var(--board); border-top: 1px solid var(--line); min-height: 60vh; align-items: start; }

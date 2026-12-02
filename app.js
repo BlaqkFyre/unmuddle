@@ -23,7 +23,7 @@ const isPhone = () => phoneMQ.matches;
 // ---------- Data ----------
 let S; // loaded at the bottom of this file, once every helper is defined
 const ui = {
-  pid: null, sift: "", miseColor: "yellow", split: false, read: false, zoom: 1,
+  pid: null, sift: "", wholeWord: false, currentId: null, miseColor: "yellow", split: false, read: false, zoom: 1,
   tags: [], tagMode: "any", // tag filter on Mise and the board (lower-case tag names)
   umTags: [],               // tag filter on Unmuddle's Pieces list
   composeTags: [],          // tags given to new snippets in Mise
@@ -217,7 +217,7 @@ function projectHTML(p, view) {
 }
 
 // --- Shared pieces ---
-const siftHTML = () => `<input type="search" class="sift" id="sift" placeholder="Sift: find snippets…" value="${esc(ui.sift)}">`;
+const siftHTML = () => `<input type="search" class="sift" id="sift" placeholder="Sift: find snippets…" value="${esc(ui.sift)}" aria-label="Sift: find snippets"><button class="mini ${ui.wholeWord ? "on" : ""}" data-act="whole-word" aria-pressed="${ui.wholeWord}" title="Match whole words only: “grace” won’t match “graceful”">Whole word</button><span class="sift-nav" id="sift-nav" aria-live="polite"></span>`;
 const swatches = (cur, act) => `<span class="swatches" role="group" aria-label="Colour">${COLORS.map(c => `<button class="swatch c-${c} ${c === cur ? "on" : ""}" data-act="${act}" data-color="${c}" title="${c}" aria-label="${c}"></button>`).join("")}</span>`;
 const cycleBtn = c => `<button class="swatch cycle c-${c.color}" data-act="cycle-color" data-id="${c.id}" title="Change colour" aria-label="Change colour"></button>`;
 const inDraft = (c, placed) => placed.has(c.id) ? `<span class="pill" title="This snippet is in the Unmuddle draft">In draft</span>` : "";
@@ -264,6 +264,7 @@ const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="$
     <div class="head-row">${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span><span class="spacer"></span>${cycleBtn(c)}${sizeBtns(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button></div>
   </header>
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
+  <div class="snip-view" data-act="snip-edit" data-id="${c.id}" title="Click to edit"></div>
 </article>`;
 
 // --- Scatterboard ---
@@ -345,21 +346,87 @@ function draftItem(p, d) {
 // ---------- Behaviour ----------
 function grow(el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }
 
+// ---------- Sift ----------
+// The search as a regular expression: ignores capitals; with "whole word" on, "grace" doesn't match "graceful".
+function siftRegex() {
+  const q = ui.sift.trim();
+  if (!q) return null;
+  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(ui.wholeWord ? `(?<![\\p{L}\\p{N}])${safe}(?![\\p{L}\\p{N}])` : safe, "giu");
+}
+const countMatches = (text, re) => re ? (text.match(re) || []).length : 0;
+// Text with every match wrapped in <mark>, everything else escaped.
+function highlightHTML(text, re) {
+  if (!re) return esc(text);
+  let out = "", last = 0;
+  for (const m of text.matchAll(re)) {
+    if (!m[0]) continue;
+    out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(text.slice(last));
+}
+
 // Sift text and tag filter together: Mise hides non-matching snippets, the board dims them.
+// Matching notes glow and the matched words are highlighted.
 function applyFilters() {
   const p = route().p;
   if (!p) return;
-  const q = ui.sift.trim().toLowerCase();
-  let shown = 0, total = 0;
+  const re = siftRegex();
+  let shown = 0, total = 0, hitsAll = 0;
   $$(".snip[data-card], .note[data-card]").forEach(el => {
     const c = getCard(p, el.dataset.card);
     if (!c) return;
-    const ok = (!q || c.text.toLowerCase().includes(q)) && tagMatch(c, ui.tags, ui.tagMode);
+    const hits = countMatches(c.text, re);
+    const ok = (!re || hits > 0) && tagMatch(c, ui.tags, ui.tagMode);
     el.classList.toggle("nomatch", !ok);
+    el.classList.toggle("match", !!re && ok);
+    el.classList.toggle("current", !!re && ok && c.id === ui.currentId);
+    if (re && ok) hitsAll += hits;
+    const view = $(".note-text, .snip-view", el);
+    if (view) view.innerHTML = highlightHTML(c.text, ok ? re : null);
+    if (el.classList.contains("snip")) { // Mise: show highlighted text instead of the edit box while sifting
+      const was = el.classList.contains("sifting"), on = !!re && ok && !el.classList.contains("editing");
+      el.classList.toggle("sifting", on);
+      if (was && !on) grow($(".snip-text", el));
+    }
     total++; if (ok) shown++;
   });
   const count = $("#match-count");
-  if (count) count.textContent = q || ui.tags.length ? `${shown} of ${plural(total, "snippet")} shown` : `${plural(total, "snippet")}, newest first`;
+  if (count) count.textContent = re || ui.tags.length ? `${shown} of ${plural(total, "snippet")} shown` : `${plural(total, "snippet")}, newest first`;
+  updateSiftNav(re ? { hits: hitsAll, notes: shown } : null);
+}
+
+// "7 matches in 4 notes ‹ ›" next to the Sift box.
+function updateSiftNav(info) {
+  const nav = $("#sift-nav");
+  if (!nav) return;
+  if (!info) { nav.innerHTML = ""; return; }
+  if (!info.hits) { nav.innerHTML = `<span class="muted small">No matches</span>`; return; }
+  const list = matchOrder(), pos = list.findIndex(el => el.dataset.card === ui.currentId);
+  nav.innerHTML = `<span class="small">${pos >= 0 ? `<b>${pos + 1}</b> of ${info.notes} · ` : ""}${info.hits === 1 ? "1 match" : info.hits + " matches"}${pos >= 0 ? "" : ` in ${plural(info.notes, "note")}`}</span>`
+    + `<button class="btn sq" data-act="sift-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">‹</button><button class="btn sq" data-act="sift-next" title="Next match (Enter)" aria-label="Next match">›</button>`;
+}
+// Matching notes in reading order: list order in Mise and on the phone, top-left to bottom-right on the PC board.
+function matchOrder() {
+  const p = route().p, els = $$(".snip.match, .note.match");
+  if (!p || !$(".board-inner")) return els;
+  const pos = el => getCard(p, el.dataset.card) || { x: 0, y: 0 };
+  return els.sort((a, b) => Math.floor(pos(a).y / 120) - Math.floor(pos(b).y / 120) || pos(a).x - pos(b).x);
+}
+// Move to the next (dir 1) or previous (dir -1) matching note and bring it into view.
+function siftJump(dir) {
+  const list = matchOrder();
+  if (!list.length) return;
+  const at = list.findIndex(el => el.dataset.card === ui.currentId);
+  const i = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
+  const el = list[i];
+  ui.currentId = el.dataset.card;
+  applyFilters();
+  const wrap = $("#board-wrap"), c = getCard(route().p, ui.currentId);
+  if (wrap && c && wrap.contains(el)) {
+    wrap.scrollTo({ left: Math.max(0, c.x * ui.zoom - (wrap.clientWidth - cardW(c) * ui.zoom) / 2), top: Math.max(0, c.y * ui.zoom - wrap.clientHeight / 4), behavior: "smooth" });
+  } else el.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function addSnippets(p, raw) {
@@ -597,6 +664,19 @@ document.addEventListener("click", async e => {
       break;
     }
 
+    case "whole-word":
+      ui.wholeWord = !ui.wholeWord; ui.currentId = null;
+      b.classList.toggle("on", ui.wholeWord); b.setAttribute("aria-pressed", ui.wholeWord);
+      applyFilters();
+      break;
+    case "sift-next": siftJump(1); break;
+    case "sift-prev": siftJump(-1); break;
+    case "snip-edit": { // leave the highlighted view and edit this snippet
+      const snip = b.closest(".snip"), ta = $(".snip-text", snip);
+      snip.classList.add("editing"); snip.classList.remove("sifting");
+      grow(ta); ta.focus();
+      break;
+    }
     case "tag-add": openTagInput(p, b.dataset.id); break;
     case "tag-remove": {
       const c = getCard(p, b.dataset.id); if (!c) break;
@@ -698,7 +778,7 @@ document.addEventListener("submit", e => {
 
 document.addEventListener("input", e => {
   const el = e.target, p = route().p;
-  if (el.id === "sift") { ui.sift = el.value; applyFilters(); return; }
+  if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
   if (!p) return;
   if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
   else if (el.dataset.hedit) { const d = p.draft.find(x => x.id === el.dataset.hedit); if (d) { d.text = el.value; touch(p, true); } }
@@ -710,6 +790,7 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.target.id === "mise-input" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('[data-act="mise-add"]').click(); }
+  if (e.target.id === "sift" && e.key === "Enter") { e.preventDefault(); siftJump(e.shiftKey ? -1 : 1); }
   if (e.target.id === "compose-tag-input" && (e.key === "Enter" || e.key === ",")) {
     e.preventDefault();
     if (addComposeTag(route().p, e.target.value)) e.target.value = "";

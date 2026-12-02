@@ -12,7 +12,10 @@ Each project goes through three steps:
 
 **Sizes:** S, M, L and XL are 20%, 30%, 40% and 50% of a 1200px-wide board. On a phone the board flows in columns with no sideways scrolling: XL takes the full width, M and L half, S a third.
 
-*Sift* (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard. It works together with the tag filter.
+**Sift** (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard. It works together with the tag filter and ignores capitals.
+- Matching notes glow and the matched words are highlighted. In Mise, a matching snippet shows highlighted text: click it to edit.
+- The count ("3 matches in 2 notes") has **‹ ›** buttons to jump from note to note. **Enter** and **Shift+Enter** in the Sift box do the same.
+- **Whole word** makes "grace" match "grace" but not "graceful".
 
 Snippets can use light Markdown, which shows in Read view and in the Word file: `**bold**`, `*italic*`, `# heading`, `- bullet`, `1. numbered`.
 

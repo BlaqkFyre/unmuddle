@@ -19,6 +19,9 @@ A personal web app for note taking and writing preparation. Local folder: `C:\Us
 - `cleanProject()` in app.js checks every project loaded from storage or a backup file. Update it when adding fields.
 - Word export is a hand-built .docx (store-only ZIP in export.js). It was checked by opening the file in Microsoft Word. Keep the XML well-formed.
 - When changing CSS/JS, bump the `?v=` numbers in index.html (and `CACHE` in sw.js) so browsers don't use old copies.
+- **Smoke test:** `tests/smoke.js` clicks through every main feature in a throwaway "__smoke__" project, checks the results, and deletes it (it leaves other projects alone). Run it after every change. In the browser console:
+  `const s=document.createElement("script"); s.src="tests/smoke.js?"+Date.now(); document.body.append(s); s.onload=()=>unmuddleSmoke().then(r=>console.table(r))`
+  Add checks for each new feature. While developing, refresh cached files first, e.g. `await fetch("app.js?v=3",{cache:"reload"})`, then reload.
 - Test with a local server, e.g. `python -m http.server 8791` in this folder. Port 8765 is used by another app. The in-app browser pane blocks service workers, so the "fetching the script" console error there is expected.
 
 ## Working with the owner

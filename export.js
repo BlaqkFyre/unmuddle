@@ -21,9 +21,10 @@ const Exporter = (() => {
     }
     return out;
   }
-  // Inline **bold**, *italic* and _italic_.
+  // Inline **bold**, *italic* and _italic_. Single * and _ only count at word edges,
+  // so snake_case, __names__ and 2*3*4 stay as they are.
   function inline(text) {
-    const runs = [], re = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|_([^_\n]+)_/g;
+    const runs = [], re = /\*\*([^*\n]+)\*\*|(?<![\p{L}\p{N}*])\*([^*\s][^*\n]*?)\*(?![\p{L}\p{N}*])|(?<![\p{L}\p{N}_])_([^_\s][^_\n]*?)_(?![\p{L}\p{N}_])/gu;
     let last = 0, m;
     while ((m = re.exec(text))) {
       if (m.index > last) runs.push({ text: text.slice(last, m.index) });
