@@ -2,7 +2,7 @@
 // App files are fetched fresh whenever you're online (so you always get the latest version),
 // and the last copies are kept so the app still opens with no internet.
 // Your notes are NOT stored here; they live in the browser's localStorage.
-const CACHE = "unmuddle-v1";
+const CACHE = "unmuddle-v2";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./export.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", e => {

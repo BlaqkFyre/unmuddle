@@ -4,7 +4,12 @@
 "use strict";
 const KEY = "unmuddle-v1";
 const COLORS = ["yellow", "pink", "blue", "green", "purple", "white"];
-const NOTE_W = 220, NOTE_H = 170;
+// Note widths on the board: a share of a 1200px reference width (S 20%, M 30%, L 40%, XL 50%).
+const SIZES = { S: 240, M: 360, L: 480, XL: 600 };
+// On phones the board is a 6-unit grid: S = 3 per row, M and L = 2 per row, XL = 1 per row.
+const PHONE_SPAN = { S: 2, M: 3, L: 3, XL: 6 };
+const NOTE_H = 200; // rough note height, used when finding free space
+const GAP = 30;
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -12,18 +17,30 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const now = () => Date.now();
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const phoneMQ = matchMedia("(max-width: 700px)");
+const isPhone = () => phoneMQ.matches;
 
 // ---------- Data ----------
-let S = load();
-const ui = { sift: "", miseColor: "yellow", split: false, read: false, zoom: 1 };
+let S; // loaded at the bottom of this file, once every helper is defined
+const ui = {
+  pid: null, sift: "", miseColor: "yellow", split: false, read: false, zoom: 1,
+  tags: [], tagMode: "any", // tag filter on Mise and the board (lower-case tag names)
+  umTags: [],               // tag filter on Unmuddle's Pieces list
+  composeTags: [],          // tags given to new snippets in Mise
+};
 
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.projects)) { s.projects = s.projects.map(cleanProject).filter(Boolean); return s; } } catch (e) { console.error(e); }
-  return { version: 1, mode: "auto", projects: [] };
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
+  if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
+  s.projects = s.projects.map(cleanProject).filter(Boolean);
+  s.prefs = { umTagFilter: true, ...(s.prefs || {}) };
+  return s;
 }
 let saveTimer;
 function save() {
   clearTimeout(saveTimer);
+  if (!S) return; // never overwrite saved work if loading failed
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast("Couldn't save: this browser's storage may be full. Download a backup now."); }
 }
@@ -31,13 +48,21 @@ function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 300)
 window.addEventListener("pagehide", save);
 function touch(p, soon) { p.updated = now(); soon ? saveSoon() : save(); }
 
+const normTag = t => String(t ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
+function cleanTags(list) {
+  const out = [], seen = new Set();
+  for (const t of Array.isArray(list) ? list : []) { const n = normTag(t), k = n.toLowerCase(); if (n && !seen.has(k)) { seen.add(k); out.push(n); } }
+  return out;
+}
 // Makes sure a project (from storage or a backup file) has every field the app expects.
 function cleanProject(p) {
   if (!p || typeof p !== "object" || !p.id) return null;
   const cards = (Array.isArray(p.cards) ? p.cards : []).filter(c => c && c.id).map((c, i) => ({
     id: String(c.id), text: String(c.text ?? ""), color: COLORS.includes(c.color) ? c.color : "yellow",
-    x: Number.isFinite(c.x) ? c.x : 40 + (i % 5) * 250, y: Number.isFinite(c.y) ? c.y : 40 + Math.floor(i / 5) * 200,
+    x: Number.isFinite(c.x) ? c.x : 40 + (i % 4) * (SIZES.S + GAP), y: Number.isFinite(c.y) ? c.y : 40 + Math.floor(i / 4) * (NOTE_H + GAP),
     z: Number.isFinite(c.z) ? c.z : i + 1, created: Number(c.created) || now(), updated: Number(c.updated) || now(),
+    tags: cleanTags(c.tags),
+    size: SIZES[c.size] ? c.size : "S", // notes from before sizes existed were about S width
   }));
   const ids = new Set(cards.map(c => c.id));
   const draft = (Array.isArray(p.draft) ? p.draft : []).filter(d => d && d.id && (d.kind === "heading" || (d.kind === "card" && ids.has(d.card))))
@@ -48,15 +73,44 @@ function cleanProject(p) {
 const getCard = (p, id) => p.cards.find(c => c.id === id);
 const placedSet = p => new Set(p.draft.filter(d => d.kind === "card").map(d => d.card));
 const maxZ = p => p.cards.reduce((m, c) => Math.max(m, c.z || 0), 0);
+const cardW = c => SIZES[c.size] || SIZES.M;
 const draftTitle = p => (p.title || "").trim() || p.name;
 const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: (getCard(p, d.card)?.text || "").trim() }).filter(it => it.text);
 
-// First free spot on the board, in a grid of note-sized cells.
-function nextSpot(p, taken = []) {
+// ---------- Tags ----------
+// All tags in a project with how many snippets use each, A–Z.
+function projectTags(p) {
+  const m = new Map();
+  for (const c of p.cards) for (const t of c.tags) { const k = t.toLowerCase(), e = m.get(k); if (e) e.n++; else m.set(k, { name: t, key: k, n: 1 }); }
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+// Re-use the spelling already in the project, so "Grace" and "grace" stay one tag.
+function canonTag(p, t) {
+  t = normTag(t); if (!t) return "";
+  const k = t.toLowerCase();
+  for (const c of p.cards) for (const x of c.tags) if (x.toLowerCase() === k) return x;
+  return t;
+}
+const hasTag = (c, key) => c.tags.some(x => x.toLowerCase() === key);
+const tagMatch = (c, sel, mode) => !sel.length || (mode === "all" ? sel.every(k => hasTag(c, k)) : sel.some(k => hasTag(c, k)));
+function addTags(p, c, raw) {
+  let added = 0;
+  for (const part of String(raw).split(",")) {
+    const t = canonTag(p, part);
+    if (t && !hasTag(c, t.toLowerCase())) { c.tags.push(t); added++; }
+  }
+  if (added) { c.updated = now(); touch(p); }
+  return added;
+}
+
+// First free spot on the board for a note of width w (within the 1200px reference width).
+function nextSpot(p, w, taken = []) {
   const boxes = [...p.cards, ...taken];
-  for (let i = 0; i < 2000; i++) {
-    const x = 40 + (i % 5) * (NOTE_W + 30), y = 40 + Math.floor(i / 5) * (NOTE_H + 30);
-    if (!boxes.some(c => Math.abs(c.x - x) < NOTE_W && Math.abs(c.y - y) < NOTE_H)) return { x, y };
+  for (let row = 0; row < 400; row++) {
+    const y = 40 + row * 40;
+    for (let x = 40; x === 40 || x + w <= 1240; x += 40) {
+      if (!boxes.some(c => x < c.x + cardW(c) + GAP && c.x < x + w + GAP && y < c.y + NOTE_H + GAP && c.y < y + NOTE_H + GAP)) return { x, y };
+    }
   }
   return { x: 40, y: 40 };
 }
@@ -70,6 +124,7 @@ function applyTheme() {
   if (meta) meta.content = document.documentElement.dataset.theme === "dark" ? "#282c30" : "#0f8b8d";
 }
 mq.addEventListener("change", applyTheme);
+phoneMQ.addEventListener("change", () => { if (route().view === "board") render(); });
 const MODE_LABEL = { auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" };
 
 // ---------- Routing ----------
@@ -94,10 +149,13 @@ function render() {
   applyTheme();
   const r = route(), app = $("#app");
   if (!r.p) { app.innerHTML = homeHTML(); document.title = "Unmuddle"; return; }
+  if (ui.pid !== r.p.id) { ui.pid = r.p.id; ui.sift = ""; ui.tags = []; ui.umTags = []; ui.composeTags = []; }
+  const keys = new Set(projectTags(r.p).map(t => t.key)); // drop filters for tags that no longer exist
+  ui.tags = ui.tags.filter(k => keys.has(k)); ui.umTags = ui.umTags.filter(k => keys.has(k));
   app.innerHTML = projectHTML(r.p, r.view);
   document.title = `${r.p.name} · Unmuddle`;
   $$(".snip-text").forEach(grow);
-  applySift();
+  applyFilters();
   if (r.view === "board") setupBoard(r.p);
   if (r.view === "unmuddle" && !ui.read) setupDraft(r.p);
 }
@@ -116,7 +174,7 @@ function homeHTML() {
     <p>Start a project for each piece of writing, then gather your bits and pieces, arrange them, and turn them into something finished.</p>
     <div class="steps">
       <div class="step"><b>1 · Mise</b><p>Paste or jot snippets as they come. Everything in its place, ready to use.</p></div>
-      <div class="step"><b>2 · Scatterboard</b><p>Spread your snippets out like sticky notes. Drag, colour and group them.</p></div>
+      <div class="step"><b>2 · Scatterboard</b><p>Spread your snippets out like sticky notes. Drag, colour, tag and size them.</p></div>
       <div class="step"><b>3 · Unmuddle</b><p>Put the pieces in order, add headings, edit, then export to Word or Markdown.</p></div>
     </div>
     <form class="new-project" data-form="new-project">
@@ -136,10 +194,10 @@ function homeHTML() {
 </main>`;
 }
 function projectCard(p) {
-  const placed = placedSet(p).size;
+  const placed = placedSet(p).size, tags = projectTags(p).length;
   return `<article class="project-card">
     <a href="#/p/${p.id}/mise" class="project-open"><h3>${esc(p.name)}</h3>
-      <p class="muted small">${plural(p.cards.length, "snippet")} · ${placed} in draft</p>
+      <p class="muted small">${plural(p.cards.length, "snippet")} · ${placed} in draft${tags ? ` · ${plural(tags, "tag")}` : ""}</p>
       <p class="muted small">Updated ${fmtDate(p.updated)}</p></a>
     <div class="card-actions"><button class="mini" data-act="rename" data-id="${p.id}">Rename</button><button class="mini danger" data-act="delete-project" data-id="${p.id}">Delete</button></div>
   </article>`;
@@ -154,55 +212,93 @@ function projectHTML(p, view) {
   ];
   return topbar(`<span class="crumb">/</span><button class="proj-name" data-act="rename" data-id="${p.id}" title="Rename project">${esc(p.name)}</button>`) +
     `<nav class="tabs">${tabs.map(([k, l, sub, n]) => `<a href="#/p/${p.id}/${k}" class="tab ${k === view ? "on" : ""}">${l}${n !== "" ? ` <span class="count">${n}</span>` : ""}<small>${sub}</small></a>`).join("")}</nav>
-  <main class="view view-${view}">${view === "mise" ? miseHTML(p, placed) : view === "board" ? boardHTML(p, placed) : unmuddleHTML(p, placed)}</main>`;
+  <main class="view view-${view}">${view === "mise" ? miseHTML(p, placed) : view === "board" ? boardHTML(p, placed) : unmuddleHTML(p, placed)}</main>
+  <datalist id="tag-options">${projectTags(p).map(t => `<option value="${esc(t.name)}">`).join("")}</datalist>`;
 }
 
+// --- Shared pieces ---
 const siftHTML = () => `<input type="search" class="sift" id="sift" placeholder="Sift: find snippets…" value="${esc(ui.sift)}">`;
 const swatches = (cur, act) => `<span class="swatches" role="group" aria-label="Colour">${COLORS.map(c => `<button class="swatch c-${c} ${c === cur ? "on" : ""}" data-act="${act}" data-color="${c}" title="${c}" aria-label="${c}"></button>`).join("")}</span>`;
 const cycleBtn = c => `<button class="swatch cycle c-${c.color}" data-act="cycle-color" data-id="${c.id}" title="Change colour" aria-label="Change colour"></button>`;
 const inDraft = (c, placed) => placed.has(c.id) ? `<span class="pill" title="This snippet is in the Unmuddle draft">In draft</span>` : "";
+const sizeBtns = c => `<span class="sizes" role="group" aria-label="Note size on the board">${Object.keys(SIZES).map(s => `<button class="size-btn ${c.size === s ? "on" : ""}" data-act="size" data-size="${s}" data-id="${c.id}" title="Board size ${s}">${s}</button>`).join("")}</span>`;
+// A snippet's tags, each removable, plus "+ tag".
+const tagsHTML = c => `<span class="tags" data-tags="${c.id}">${c.tags.map(t => `<span class="tag-chip">${esc(t)}<button class="tag-x" data-act="tag-remove" data-id="${c.id}" data-tag="${esc(t)}" title="Remove tag" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("")}<button class="tag-add" data-act="tag-add" data-id="${c.id}">+ tag</button></span>`;
+const tagsReadOnly = c => c.tags.length ? `<span class="tags">${c.tags.map(t => `<span class="tag-chip ro">${esc(t)}</span>`).join("")}</span>` : "";
+
+// Tag filter bar. scope "main" filters Mise and the board; "um" filters Unmuddle's Pieces.
+function tagBarHTML(p, scope) {
+  const tags = projectTags(p), sel = scope === "um" ? ui.umTags : ui.tags;
+  if (!tags.length) return "";
+  return `<div class="tagbar" data-tagbar="${scope}"><span class="muted small">Tags</span>
+    ${tags.map(t => `<button class="tag-chip filter ${sel.includes(t.key) ? "on" : ""}" data-act="tag-filter" data-scope="${scope}" data-tag="${esc(t.key)}" aria-pressed="${sel.includes(t.key)}">${esc(t.name)} <span class="n">${t.n}</span></button>`).join("")}
+    ${sel.length > 1 ? `<span class="seg"><button class="mini ${ui.tagMode === "any" ? "on" : ""}" data-act="tag-mode" data-mode="any" title="Show snippets with any of these tags">Any</button><button class="mini ${ui.tagMode === "all" ? "on" : ""}" data-act="tag-mode" data-mode="all" title="Show snippets with all of these tags">All</button></span>` : ""}
+    ${sel.length ? `<button class="mini" data-act="tag-clear" data-scope="${scope}">Clear</button>` : ""}
+  </div>`;
+}
 
 // --- Mise ---
 function miseHTML(p, placed) {
   const cards = [...p.cards].sort((a, b) => b.created - a.created);
   return `<section class="composer">
     <textarea id="mise-input" placeholder="Paste or type a snippet…  (Ctrl+Enter to add)" aria-label="New snippet"></textarea>
+    <div class="composer-row compose-tags">
+      <span class="muted small">Tags for new snippets</span>
+      <span class="tags" id="compose-tags">${composeChips()}</span>
+      <input class="tag-input" id="compose-tag-input" list="tag-options" placeholder="+ tag" maxlength="40" aria-label="Add a tag for new snippets">
+    </div>
     <div class="composer-row">
       ${swatches(ui.miseColor, "mise-color")}
       <label class="check"><input type="checkbox" id="mise-split" ${ui.split ? "checked" : ""}> Split on blank lines</label>
       <button class="btn primary" data-act="mise-add">Add to Mise</button>
     </div>
   </section>
-  <div class="toolbar">${siftHTML()}<span class="muted small">${plural(cards.length, "snippet")}, newest first</span></div>
+  <div class="toolbar">${siftHTML()}<span class="muted small" id="match-count">${plural(cards.length, "snippet")}, newest first</span></div>
+  ${tagBarHTML(p, "main")}
   <div class="mise-list">${cards.length ? cards.map(c => miseCard(c, placed)).join("") : `<p class="empty">Nothing here yet. Paste your first snippet above.</p>`}</div>`;
 }
+const composeChips = () => ui.composeTags.map(t => `<span class="tag-chip">${esc(t)}<button class="tag-x" data-act="compose-tag-remove" data-tag="${esc(t)}" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("");
 const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="${c.id}">
+  <header class="card-head">
+    <div class="head-row">${tagsHTML(c)}</div>
+    <div class="head-row">${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span><span class="spacer"></span>${cycleBtn(c)}${sizeBtns(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button></div>
+  </header>
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
-  <footer>${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span><span class="spacer"></span>${cycleBtn(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button></footer>
 </article>`;
 
 // --- Scatterboard ---
 function boardSize(p) {
   return {
-    w: Math.max(2400, ...p.cards.map(c => c.x + NOTE_W + 600)),
+    w: Math.max(2400, ...p.cards.map(c => c.x + cardW(c) + 600)),
     h: Math.max(1600, ...p.cards.map(c => c.y + NOTE_H + 500)),
   };
 }
+// Reading order for the phone layout: top to bottom in bands, then left to right.
+const readingOrder = p => [...p.cards].sort((a, b) => Math.floor(a.y / 120) - Math.floor(b.y / 120) || a.x - b.x);
 function boardHTML(p, placed) {
+  if (isPhone()) {
+    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button></div>
+    <div class="board-tags">${tagBarHTML(p, "main")}</div>
+    <div class="board-flow" id="board-flow">${p.cards.length ? readingOrder(p).map(c => boardNote(c, placed, true)).join("") : `<p class="empty">No notes yet. Add snippets in Mise or tap + Note.</p>`}</div>`;
+  }
   const { w, h } = boardSize(p), z = ui.zoom;
   return `<div class="toolbar">${siftHTML()}
     <button class="btn" data-act="board-add">+ Note</button>
-    <button class="btn" data-act="tidy" title="Line notes up in a grid: draft order first, then the rest">Tidy</button>
+    <button class="btn" data-act="tidy" title="Line notes up in rows: draft order first, then the rest">Tidy</button>
     <span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>
   </div>
+  <div class="board-tags">${tagBarHTML(p, "main")}</div>
   <div class="board-wrap" id="board-wrap">
     <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${24 * z}px ${24 * z}px">
-      <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed)).join("")}</div>
+      <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
     </div>
   </div>`;
 }
-const boardNote = (c, placed) => `<div class="note c-${c.color}" data-card="${c.id}" style="left:${c.x}px;top:${c.y}px;z-index:${c.z}">
-  <div class="note-bar"><span class="grip" aria-hidden="true">⠿</span>${inDraft(c, placed)}<span class="spacer"></span>${cycleBtn(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button></div>
+const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;z-index:${c.z}"`}>
+  <header class="card-head">
+    <div class="head-row">${tagsHTML(c)}</div>
+    <div class="head-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${inDraft(c, placed)}<span class="spacer"></span>${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button><button class="mini danger" data-act="delete-card" data-id="${c.id}" title="Delete note" aria-label="Delete note">×</button></div>
+  </header>
   <div class="note-text">${esc(c.text)}</div>
 </div>`;
 
@@ -218,11 +314,18 @@ function unmuddleHTML(p, placed) {
     return tools + `<article class="read">${items.length ? Exporter.toHTML(Exporter.compile(draftTitle(p), items)) : `<h1>${esc(draftTitle(p))}</h1><p class="empty">The draft is empty. Switch to Arrange and add some pieces.</p>`}</article>`;
   }
   const unplaced = p.cards.filter(c => !placed.has(c.id)).sort((a, b) => a.created - b.created);
+  const hasTags = projectTags(p).length > 0, useFilter = S.prefs.umTagFilter && hasTags;
+  const shown = useFilter ? unplaced.filter(c => tagMatch(c, ui.umTags, ui.tagMode)) : unplaced;
+  const filtering = useFilter && ui.umTags.length > 0;
+  const addAll = shown.length > (filtering ? 0 : 1)
+    ? `<button class="mini" data-act="place-shown">${filtering ? `Add all tagged (${shown.length})` : "Add all"}</button>` : "";
   return tools + `<div class="um-cols">
     <section class="panel um-pieces">
-      <header><h2>Pieces</h2><span class="muted small">${unplaced.length} not placed</span><span class="spacer"></span>${unplaced.length > 1 ? `<button class="mini" data-act="place-all">Add all</button>` : ""}</header>
-      ${unplaced.map(c => `<article class="piece c-${c.color}"><div class="piece-text">${esc(c.text) || "<em>Empty</em>"}</div><button class="mini primary" data-act="place" data-id="${c.id}">Add to draft →</button></article>`).join("") ||
-        `<p class="empty">${p.cards.length ? "Every snippet is in the draft." : "Add snippets in Mise first."}</p>`}
+      <header><h2>Pieces</h2><span class="muted small">${unplaced.length} not placed${filtering ? `, ${shown.length} shown` : ""}</span><span class="spacer"></span>
+        ${hasTags ? `<button class="mini ${S.prefs.umTagFilter ? "on" : ""}" data-act="um-tag-toggle" title="Show or hide the tag filter">Tag filter ${S.prefs.umTagFilter ? "on" : "off"}</button>` : ""}${addAll}</header>
+      ${useFilter ? tagBarHTML(p, "um") : ""}
+      ${shown.map(c => `<article class="piece c-${c.color}">${tagsReadOnly(c)}<div class="piece-text">${esc(c.text) || "<em>Empty</em>"}</div><button class="mini primary" data-act="place" data-id="${c.id}">Add to draft →</button></article>`).join("") ||
+        `<p class="empty">${!p.cards.length ? "Add snippets in Mise first." : !unplaced.length ? "Every snippet is in the draft." : "No unplaced pieces have these tags."}</p>`}
     </section>
     <section class="panel um-draft">
       <header><h2>Draft</h2><span class="muted small">drag ⠿ to reorder</span><span class="spacer"></span><button class="mini" data-act="add-heading">+ Section heading</button></header>
@@ -242,24 +345,32 @@ function draftItem(p, d) {
 // ---------- Behaviour ----------
 function grow(el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }
 
-function applySift() {
-  const q = ui.sift.trim().toLowerCase(), p = route().p;
+// Sift text and tag filter together: Mise hides non-matching snippets, the board dims them.
+function applyFilters() {
+  const p = route().p;
   if (!p) return;
-  $$("[data-card]").forEach(el => {
+  const q = ui.sift.trim().toLowerCase();
+  let shown = 0, total = 0;
+  $$(".snip[data-card], .note[data-card]").forEach(el => {
     const c = getCard(p, el.dataset.card);
-    el.classList.toggle("nomatch", !!q && !!c && !c.text.toLowerCase().includes(q));
+    if (!c) return;
+    const ok = (!q || c.text.toLowerCase().includes(q)) && tagMatch(c, ui.tags, ui.tagMode);
+    el.classList.toggle("nomatch", !ok);
+    total++; if (ok) shown++;
   });
+  const count = $("#match-count");
+  if (count) count.textContent = q || ui.tags.length ? `${shown} of ${plural(total, "snippet")} shown` : `${plural(total, "snippet")}, newest first`;
 }
 
 function addSnippets(p, raw) {
   const text = raw.replace(/\r/g, "").trim();
   if (!text) return 0;
   const parts = ui.split ? text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean) : [text];
-  const t = now(), added = [];
+  const t = now(), added = [], tags = ui.composeTags.map(x => canonTag(p, x));
   let z = maxZ(p);
   parts.forEach((txt, i) => {
-    const pos = nextSpot(p, added);
-    const c = { id: uid(), text: txt, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i };
+    const pos = nextSpot(p, SIZES.M, added);
+    const c = { id: uid(), text: txt, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M" };
     added.push(c); p.cards.push(c);
   });
   touch(p);
@@ -276,7 +387,51 @@ function moveDraft(p, did, dir) {
   if (i < 0 || j < 0 || j >= p.draft.length) return;
   [p.draft[i], p.draft[j]] = [p.draft[j], p.draft[i]];
   touch(p); render();
-  $(`[data-did="${did}"] .handle`)?.closest(".d-item")?.scrollIntoView({ block: "nearest" });
+  $(`.d-item[data-did="${did}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+// After a tag is added or removed: redraw that snippet's tags, the filter bars and the suggestions.
+function refreshTags(p, id) {
+  const host = $(`[data-tags="${id}"]`), c = getCard(p, id);
+  if (host && c) host.outerHTML = tagsHTML(c);
+  const all = projectTags(p), keys = new Set(all.map(t => t.key));
+  ui.tags = ui.tags.filter(k => keys.has(k));
+  $$("[data-tagbar]").forEach(bar => { bar.outerHTML = tagBarHTML(p, bar.dataset.tagbar) || `<div data-tagbar="${bar.dataset.tagbar}" hidden></div>`; });
+  $$(".board-tags").forEach(slot => { if (!slot.querySelector("[data-tagbar]")) slot.innerHTML = tagBarHTML(p, "main"); });
+  const mise = $(".view-mise .toolbar");
+  if (mise && !$(".view-mise [data-tagbar]")) mise.insertAdjacentHTML("afterend", tagBarHTML(p, "main"));
+  const dl = $("#tag-options");
+  if (dl) dl.innerHTML = all.map(t => `<option value="${esc(t.name)}">`).join("");
+  applyFilters();
+}
+// "+ tag" turns into a small input. Enter or comma adds the tag and keeps it open for another; Esc or clicking away closes it.
+function openTagInput(p, id) {
+  const c = getCard(p, id), btn = $(`[data-tags="${id}"] .tag-add`);
+  if (!c || !btn) return;
+  const inp = document.createElement("input");
+  inp.className = "tag-input"; inp.setAttribute("list", "tag-options"); inp.placeholder = "tag name"; inp.maxLength = 40; inp.setAttribute("aria-label", "New tag");
+  btn.replaceWith(inp); inp.focus();
+  let closed = false;
+  const finish = reopen => {
+    if (closed) return; closed = true;
+    addTags(p, c, inp.value);
+    refreshTags(p, id);
+    if (reopen) openTagInput(p, id);
+  };
+  inp.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); if (inp.value.trim()) finish(true); else finish(false); }
+    else if (e.key === "Escape") { inp.value = ""; finish(false); }
+  });
+  inp.addEventListener("blur", () => finish(false));
+}
+function addComposeTag(p, raw) {
+  let added = false;
+  for (const part of String(raw).split(",")) {
+    const t = canonTag(p, part);
+    if (t && !ui.composeTags.some(x => x.toLowerCase() === t.toLowerCase())) { ui.composeTags.push(t); added = true; }
+  }
+  if (added) $("#compose-tags").innerHTML = composeChips();
+  return added;
 }
 
 function download(name, blob) {
@@ -288,29 +443,33 @@ function download(name, blob) {
 const fileName = s => (String(s).replace(/[\\/:*?"<>|\x00-\x1f]+/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "unmuddle");
 const stamp = () => new Date().toISOString().slice(0, 10);
 
-// Board: dragging notes (mouse and touch) and editing in place.
+// Board: dragging notes (mouse and touch) and editing in place. On phones notes flow in columns and aren't dragged.
 function setupBoard(p) {
-  const wrap = $("#board-wrap"), inner = $(".board-inner");
+  const inner = $(".board-inner"), flow = $("#board-flow");
+  (inner || flow)?.addEventListener("dblclick", e => { const n = e.target.closest(".note"); if (n && !e.target.closest("button, textarea, input")) editNote(p, n.dataset.card); });
+  if (!inner) return;
+  const wrap = $("#board-wrap");
   if (ui.boardScroll && ui.boardScroll.id === p.id) { wrap.scrollLeft = ui.boardScroll.x; wrap.scrollTop = ui.boardScroll.y; }
   wrap.addEventListener("scroll", () => { ui.boardScroll = { id: p.id, x: wrap.scrollLeft, y: wrap.scrollTop }; }, { passive: true });
   inner.addEventListener("pointerdown", e => {
     const note = e.target.closest(".note");
-    if (!note || e.button !== 0 || e.target.closest("button, textarea")) return;
+    if (!note || e.button !== 0 || e.target.closest("button, textarea, input")) return;
     const c = getCard(p, note.dataset.card);
     if (!c) return;
     c.z = maxZ(p) + 1; note.style.zIndex = c.z;
-    const sx = e.clientX, sy = e.clientY, ox = c.x, oy = c.y;
+    const sx = e.clientX, sy = e.clientY, ox = c.x, oy = c.y, pid = e.pointerId;
     let moved = false;
-    note.setPointerCapture(e.pointerId);
     const move = ev => {
+      if (ev.pointerId !== pid) return;
       const dx = (ev.clientX - sx) / ui.zoom, dy = (ev.clientY - sy) / ui.zoom;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true; note.classList.add("dragging");
       c.x = Math.max(0, Math.round(ox + dx)); c.y = Math.max(0, Math.round(oy + dy));
       note.style.left = c.x + "px"; note.style.top = c.y + "px";
     };
-    const up = () => {
-      note.removeEventListener("pointermove", move); note.removeEventListener("pointerup", up); note.removeEventListener("pointercancel", up);
+    const up = ev => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
       note.classList.remove("dragging");
       touch(p);
       if (moved) { // grow the board if a note was dragged near its edge
@@ -318,9 +477,8 @@ function setupBoard(p) {
         board.style.width = w * ui.zoom + "px"; board.style.height = h * ui.zoom + "px"; inner.style.width = w + "px"; inner.style.height = h + "px";
       }
     };
-    note.addEventListener("pointermove", move); note.addEventListener("pointerup", up); note.addEventListener("pointercancel", up);
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
   });
-  inner.addEventListener("dblclick", e => { const n = e.target.closest(".note"); if (n && !e.target.closest("button, textarea")) editNote(p, n.dataset.card); });
 }
 function editNote(p, id) {
   const note = $(`.note[data-card="${id}"]`), c = getCard(p, id);
@@ -332,9 +490,9 @@ function editNote(p, id) {
   ta.addEventListener("input", () => { c.text = ta.value; c.updated = now(); grow(ta); touch(p, true); });
   ta.addEventListener("keydown", e => { if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) ta.blur(); });
   ta.addEventListener("blur", () => {
-    if (!c.text.trim()) { p.cards = p.cards.filter(x => x !== c); p.draft = p.draft.filter(d => d.card !== c.id); touch(p); note.remove(); return; }
+    if (!c.text.trim() && !c.tags.length) { p.cards = p.cards.filter(x => x !== c); p.draft = p.draft.filter(d => d.card !== c.id); touch(p); note.remove(); return; }
     const d = document.createElement("div"); d.className = "note-text"; d.textContent = c.text;
-    ta.replaceWith(d); touch(p); applySift();
+    ta.replaceWith(d); touch(p); applyFilters();
   });
 }
 
@@ -346,9 +504,8 @@ function setupDraft(p) {
     const handle = e.target.closest(".handle");
     if (!handle || e.button !== 0) return;
     e.preventDefault();
-    const item = handle.closest(".d-item");
+    const item = handle.closest(".d-item"), pid = e.pointerId;
     item.classList.add("dragging");
-    const pid = e.pointerId;
     const move = ev => {
       if (ev.pointerId !== pid) return;
       let before = null;
@@ -405,9 +562,16 @@ document.addEventListener("click", async e => {
 
     case "mise-color": ui.miseColor = b.dataset.color; $$('[data-act="mise-color"]').forEach(x => x.classList.toggle("on", x === b)); $("#mise-input")?.focus(); break;
     case "mise-add": {
+      const tagIn = $("#compose-tag-input");
+      if (tagIn?.value.trim()) { addComposeTag(p, tagIn.value); tagIn.value = ""; }
       const input = $("#mise-input"), n = addSnippets(p, input.value);
       if (!n) { input.focus(); toast("Type or paste something first"); break; }
       render(); $("#mise-input").focus(); toast(n > 1 ? `Added ${n} snippets` : "Added to Mise");
+      break;
+    }
+    case "compose-tag-remove": {
+      ui.composeTags = ui.composeTags.filter(t => t !== b.dataset.tag);
+      $("#compose-tags").innerHTML = composeChips();
       break;
     }
     case "cycle-color": {
@@ -417,6 +581,15 @@ document.addEventListener("click", async e => {
       [host, b].forEach(el => { el.className = el.className.replace(/\bc-\w+/, "c-" + c.color); });
       break;
     }
+    case "size": {
+      const c = getCard(p, b.dataset.id); if (!c || c.size === b.dataset.size) break;
+      c.size = b.dataset.size; c.updated = now(); touch(p);
+      const note = b.closest(".note");
+      if (note && !isPhone()) note.style.width = cardW(c) + "px";
+      if (note && isPhone()) note.className = note.className.replace(/\bspan-\d\b/, "span-" + PHONE_SPAN[c.size]);
+      $$(".size-btn", b.parentElement).forEach(x => x.classList.toggle("on", x === b));
+      break;
+    }
     case "delete-card": {
       const undo = snapshot(p);
       p.cards = p.cards.filter(c => c.id !== b.dataset.id); p.draft = p.draft.filter(d => d.card !== b.dataset.id);
@@ -424,21 +597,50 @@ document.addEventListener("click", async e => {
       break;
     }
 
+    case "tag-add": openTagInput(p, b.dataset.id); break;
+    case "tag-remove": {
+      const c = getCard(p, b.dataset.id); if (!c) break;
+      c.tags = c.tags.filter(t => t !== b.dataset.tag); c.updated = now(); touch(p);
+      refreshTags(p, c.id);
+      break;
+    }
+    case "tag-filter": {
+      const key = b.dataset.tag, um = b.dataset.scope === "um";
+      const sel = um ? ui.umTags : ui.tags;
+      const next = sel.includes(key) ? sel.filter(k => k !== key) : [...sel, key];
+      if (um) ui.umTags = next; else ui.tags = next;
+      render();
+      break;
+    }
+    case "tag-mode": ui.tagMode = b.dataset.mode; render(); break;
+    case "tag-clear": if (b.dataset.scope === "um") ui.umTags = []; else ui.tags = []; render(); break;
+    case "um-tag-toggle": S.prefs.umTagFilter = !S.prefs.umTagFilter; save(); render(); break;
+
     case "board-add": {
+      let x = 40, y = 40;
       const wrap = $("#board-wrap");
-      const x = Math.round(wrap.scrollLeft / ui.zoom + Math.min(wrap.clientWidth / ui.zoom, 900) / 2 - NOTE_W / 2);
-      const y = Math.round(wrap.scrollTop / ui.zoom + Math.min(wrap.clientHeight / ui.zoom, 600) / 2 - NOTE_H / 2);
-      const c = { id: uid(), text: "", color: ui.miseColor, x: Math.max(0, x), y: Math.max(0, y), z: maxZ(p) + 1, created: now(), updated: now() };
-      p.cards.push(c); touch(p); render(); editNote(p, c.id);
+      if (wrap) {
+        x = Math.round(wrap.scrollLeft / ui.zoom + Math.min(wrap.clientWidth / ui.zoom, 900) / 2 - SIZES.M / 2);
+        y = Math.round(wrap.scrollTop / ui.zoom + Math.min(wrap.clientHeight / ui.zoom, 600) / 2 - NOTE_H / 2);
+      } else ({ x, y } = nextSpot(p, SIZES.M));
+      const c = { id: uid(), text: "", color: ui.miseColor, x: Math.max(0, x), y: Math.max(0, y), z: maxZ(p) + 1, created: now(), updated: now(), tags: [], size: "M" };
+      p.cards.push(c); touch(p); render();
+      $(`.note[data-card="${c.id}"]`)?.scrollIntoView({ block: "center" });
+      editNote(p, c.id);
       break;
     }
     case "edit-note": editNote(p, b.dataset.id); break;
     case "tidy": {
       const undo = snapshot(p), placed = placedSet(p);
       const order = [...p.draft.filter(d => d.kind === "card").map(d => getCard(p, d.card)), ...p.cards.filter(c => !placed.has(c.id)).sort((a, b) => a.created - b.created)];
-      const cols = Math.max(2, Math.min(6, Math.floor(($("#board-wrap").clientWidth / ui.zoom - 40) / (NOTE_W + 30))));
-      order.forEach((c, i) => { c.x = 40 + (i % cols) * (NOTE_W + 30); c.y = 40 + Math.floor(i / cols) * (NOTE_H + 70); });
-      touch(p); render(); toast("Notes tidied into a grid", undo);
+      const maxW = Math.max(1200, $("#board-wrap").clientWidth / ui.zoom - 80);
+      let x = 40, y = 40, rowH = 0;
+      order.forEach(c => {
+        const w = cardW(c), h = $(`.note[data-card="${c.id}"]`)?.offsetHeight || NOTE_H;
+        if (x > 40 && x + w > 40 + maxW) { x = 40; y += rowH + GAP; rowH = 0; }
+        c.x = x; c.y = y; x += w + GAP; rowH = Math.max(rowH, h);
+      });
+      touch(p); render(); toast("Notes tidied into rows", undo);
       break;
     }
     case "zoom-in": case "zoom-out": {
@@ -449,9 +651,10 @@ document.addEventListener("click", async e => {
 
     case "read-on": case "read-off": ui.read = act === "read-on"; render(); break;
     case "place": p.draft.push({ id: uid(), kind: "card", card: b.dataset.id }); touch(p); render(); break;
-    case "place-all": {
-      const placed = placedSet(p);
-      p.cards.filter(c => !placed.has(c.id)).sort((a, b) => a.created - b.created).forEach(c => p.draft.push({ id: uid(), kind: "card", card: c.id }));
+    case "place-shown": {
+      const placed = placedSet(p), useFilter = S.prefs.umTagFilter && projectTags(p).length > 0;
+      p.cards.filter(c => !placed.has(c.id) && (!useFilter || tagMatch(c, ui.umTags, ui.tagMode)))
+        .sort((a, b) => a.created - b.created).forEach(c => p.draft.push({ id: uid(), kind: "card", card: c.id }));
       touch(p); render();
       break;
     }
@@ -495,7 +698,7 @@ document.addEventListener("submit", e => {
 
 document.addEventListener("input", e => {
   const el = e.target, p = route().p;
-  if (el.id === "sift") { ui.sift = el.value; applySift(); return; }
+  if (el.id === "sift") { ui.sift = el.value; applyFilters(); return; }
   if (!p) return;
   if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
   else if (el.dataset.hedit) { const d = p.draft.find(x => x.id === el.dataset.hedit); if (d) { d.text = el.value; touch(p, true); } }
@@ -507,6 +710,13 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.target.id === "mise-input" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('[data-act="mise-add"]').click(); }
+  if (e.target.id === "compose-tag-input" && (e.key === "Enter" || e.key === ",")) {
+    e.preventDefault();
+    if (addComposeTag(route().p, e.target.value)) e.target.value = "";
+  }
+});
+document.addEventListener("focusout", e => {
+  if (e.target.id === "compose-tag-input" && e.target.value.trim()) { addComposeTag(route().p, e.target.value); e.target.value = ""; }
 });
 window.addEventListener("resize", () => $$(".snip-text").forEach(grow));
 
@@ -543,5 +753,6 @@ function toast(msg, undo) {
 }
 
 // ---------- Start ----------
+S = load();
 render();
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});

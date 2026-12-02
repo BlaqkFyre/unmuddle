@@ -8,7 +8,11 @@ Each project goes through three steps:
 2. **Scatterboard** (arrange): every snippet becomes a sticky note on a board. Drag notes around, change their colour, double-click to edit, add new notes, zoom, or *Tidy* them into a grid.
 3. **Unmuddle** (compile): add pieces to the draft, put them in order (drag ⠿ or use the ↑ ↓ buttons), add section headings, and edit. *Read* shows the finished document. Export to **Word (.docx)** or **Markdown (.md)**, or copy it as plain text.
 
-*Sift* (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard.
+**Tags:** every snippet has a header with its tags (click **+ tag**; suggestions come from tags already in the project), its colour and its board size, with the text underneath. Tags typed in the Mise composer go on every new snippet until you remove them. Click tags in the **Tags** bar to filter (**Any** or **All** when you pick more than one). Unmuddle's Pieces list has its own tag filter and **Add all tagged**. You can turn that filter off, and the app remembers.
+
+**Sizes:** S, M, L and XL are 20%, 30%, 40% and 50% of a 1200px-wide board. On a phone the board flows in columns with no sideways scrolling: XL takes the full width, M and L half, S a third.
+
+*Sift* (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard. It works together with the tag filter.
 
 Snippets can use light Markdown, which shows in Read view and in the Word file: `**bold**`, `*italic*`, `# heading`, `- bullet`, `1. numbered`.
 

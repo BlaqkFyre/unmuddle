@@ -1,0 +1,22 @@
+# Unmuddle: plan and progress
+
+## Agreed decisions (Dec 2026)
+- **Note sizes** are shares of a fixed 1200px reference width: S 20% (240px), M 30% (360px), L 40% (480px), XL 50% (600px). New notes are M; notes from before sizes existed became S.
+- **Phones (≤700px wide):** the board doesn't scroll sideways. Notes flow in a 6-unit grid in reading order (top-to-bottom, then left-to-right of the PC layout): XL = 1 per row, L and M = 2 per row, S = 3 per row. Sizes are the same data on PC and phone.
+- **Note header:** tags on top, then controls, then the text, on both Mise snippets and board notes.
+- **Tags:** added in a tag field only. A `#` in the text is just text.
+- **Word cloud:** a panel that slides open above the Scatterboard. On by default for every note. Each note and each tag can be turned off; **a tag turned off wins** over the note's own setting. Clicking a word runs Sift for it.
+- **Unmuddle tag filter** and "Add all tagged": on by default; if turned off, that's remembered (`S.prefs.umTagFilter`).
+- **Smart number spacing:** on paste and on Add in Mise (not while typing), put a space after a number glued to a word ("4I" → "4 I", "5For" → "5 For") unless the letters are a known unit or suffix (km, ltr, ml, kg, 1st, 2nd, 5pm, 1990s, 3D, 4K, 2x, 16a…). Numbers after letters (MP3) are left alone. Toast with Undo. Can be switched off.
+
+## Phases
+1. [x] **Tags, tag filters and the new note header.** Tag field per snippet with suggestions, tags for new snippets in the Mise composer, tag filter bar (Any / All) on Mise and the board, tag filter in Unmuddle Pieces with "Add all tagged". Size buttons (S/M/L/XL). Phone board flows in columns.
+2. [ ] **Sift highlighting:** glow on matching notes, highlight the word inside the note (in Mise, show highlighted text while sifting, click to edit), match count with ‹ › to jump between matches, optional whole-word toggle.
+3. [ ] **Smart number spacing** (see decisions).
+4. [ ] **Resizing:** corner drag-resize that snaps to the grid, Resize all (all or filtered notes), smarter Tidy that packs mixed sizes (masonry).
+5. [ ] **Word cloud** (see decisions), with stop words, verse-number stripping and a project ignore list.
+
+## Ideas for later
+- Reorder notes on the phone board (drag), mapped back to PC positions.
+- Rename or merge a tag across a whole project.
+- In the Pieces panel, long snippets are cut off at about 5 lines; maybe expand on click.

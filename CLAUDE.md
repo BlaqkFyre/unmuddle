@@ -13,7 +13,9 @@ A personal web app for note taking and writing preparation. Local folder: `C:\Us
 
 ## How it's built
 - Plain HTML/CSS/JS, no build step, no dependencies (same style as the owner's other apps). See README for the file list.
-- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated}], draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. A snippet is a "card". The same card is shown in Mise, on the board and in the draft, so editing it anywhere edits it everywhere.
+- Read `TODO.md` for the agreed decisions and the phase plan before starting work.
+- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, prefs:{umTagFilter}, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated, tags:[], size:"S|M|L|XL"}], draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. Tags keep the spelling first used in the project and match ignoring capitals.
+- `S` is loaded at the bottom of app.js, after every helper is defined. Don't move `load()` back to the top: it runs `cleanProject()`, which needs the helpers, and `save()` refuses to run while `S` is empty so a failed load can't wipe saved work. A snippet is a "card". The same card is shown in Mise, on the board and in the draft, so editing it anywhere edits it everywhere.
 - `cleanProject()` in app.js checks every project loaded from storage or a backup file. Update it when adding fields.
 - Word export is a hand-built .docx (store-only ZIP in export.js). It was checked by opening the file in Microsoft Word. Keep the XML well-formed.
 - When changing CSS/JS, bump the `?v=` numbers in index.html (and `CACHE` in sw.js) so browsers don't use old copies.
