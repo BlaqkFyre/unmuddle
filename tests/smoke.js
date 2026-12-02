@@ -96,6 +96,23 @@ window.unmuddleSmoke = async function () {
     type(ms, ""); await wait();
     check("sift cleared (Mise)", !qa(".snip.sifting, .snip.nomatch").length && qa(".snip-text").every(t => t.offsetHeight > 10));
 
+    // Delete: × top right of row 1, then "Delete? Yes / No". No, Escape or clicking elsewhere keeps the snippet.
+    const gRow = q(`.snip[data-card="${g.id}"] .head-row`);
+    check("delete ×: top right of row 1", gRow.lastElementChild?.dataset.act === "ask-delete"
+      && Math.abs(gRow.lastElementChild.getBoundingClientRect().right - gRow.getBoundingClientRect().right) < 2);
+    q(`.snip[data-card="${g.id}"] [data-act="ask-delete"]`).click(); await wait();
+    check("delete asks first", cards().length === 3 && !!q(`.snip[data-card="${g.id}"] .del-confirm`) && document.activeElement?.dataset.act === "cancel-delete");
+    q(`.snip[data-card="${g.id}"] [data-act="cancel-delete"]`).click(); await wait();
+    check("delete: No keeps it", cards().length === 3 && !q(".del-confirm") && !!q(`.snip[data-card="${g.id}"] [data-act="ask-delete"]`));
+    q(`.snip[data-card="${g.id}"] [data-act="ask-delete"]`).click(); await wait();
+    q("#sift").click(); await wait();
+    check("delete: clicking elsewhere cancels", cards().length === 3 && !q(".del-confirm"));
+    q(`.snip[data-card="${g.id}"] [data-act="ask-delete"]`).click(); await wait();
+    key(document.body, "Escape"); await wait();
+    check("delete: Escape cancels", cards().length === 3 && !q(".del-confirm"));
+    q(`.snip[data-card="${a.id}"] [data-act="ask-delete"]`).click(); await wait();
+    q(`.snip[data-card="${g.id}"] [data-act="ask-delete"]`).click(); await wait();
+    check("delete: only one question open at a time", qa(".del-confirm").length === 1 && !!q(`.snip[data-card="${g.id}"] .del-confirm`));
     q(`.snip[data-card="${g.id}"] [data-act="delete-card"]`).click(); await wait();
     check("delete snippet", cards().length === 2);
     q("#toast-undo").click(); await wait(); refresh();
@@ -118,6 +135,13 @@ window.unmuddleSmoke = async function () {
     check("undo tidy", a.x === dragged[0] && a.y === dragged[1]);
     q(`.note[data-card="${b.id}"] [data-act="size"][data-size="XL"]`).click();
     check("board resize note", q(`.note[data-card="${b.id}"]`).style.width === "600px");
+    // Board delete: × top right, asks first; dragging from the question doesn't delete.
+    const bRow = q(`.note[data-card="${b.id}"] .top-row`);
+    check("board delete ×: top right of row 1", bRow.lastElementChild?.dataset.act === "ask-delete"
+      && Math.abs(bRow.lastElementChild.getBoundingClientRect().right - bRow.getBoundingClientRect().right) < 2);
+    q(`.note[data-card="${b.id}"] [data-act="ask-delete"]`).click(); await wait();
+    q(`.note[data-card="${b.id}"] [data-act="cancel-delete"]`).click(); await wait();
+    check("board delete: No keeps it", p.cards.length === 3 && qa(".note").length === 3);
 
     // Sift on the board: glow on matching notes, matched words highlighted.
     const sift = q("#sift");

@@ -144,6 +144,16 @@ mark { background: #ffd54a; color: #1d2327; border-radius: 3px; padding: 0 .08em
 [data-theme="dark"] .card-head { border-bottom-color: rgba(255,255,255,.1); }
 .head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: .3rem; min-width: 0; }
 .head-row .grip { flex: none; line-height: 1; padding-right: .1rem; }
+/* Row 1: grip, tags (wrapping), and × pinned top right */
+.top-row { flex-wrap: nowrap; align-items: flex-start; }
+.top-row .grip { padding-top: .2rem; }
+.top-row .tags { flex: 1; }
+.del-x { flex: none; margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: inherit; opacity: .55; font-size: 1.15rem; line-height: 1; cursor: pointer; padding: 0; }
+.del-x:hover, .del-x:focus-visible { opacity: 1; color: var(--danger); background: rgba(0,0,0,.08); }
+.snip { position: relative; }
+/* The question floats over the note's top-right corner, so it never squeezes the tags. */
+.del-confirm { position: absolute; top: .3rem; right: .3rem; z-index: 5; display: inline-flex; align-items: center; gap: .25rem; padding: .1rem .15rem .1rem .45rem; border-radius: 8px; background: var(--panel); box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.mini.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; }
 .tags { display: flex; flex-wrap: wrap; gap: .25rem; align-items: center; min-width: 0; }
 .tag-chip { display: inline-flex; align-items: center; gap: .1rem; max-width: 100%; font-size: .76rem; line-height: 1.3; padding: .1rem .2rem .1rem .5rem; border-radius: 99px; background: rgba(0,0,0,.09); overflow-wrap: anywhere; }
 .tag-chip.ro { padding-right: .5rem; }

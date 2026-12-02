@@ -287,11 +287,14 @@ function miseHTML(p, placed) {
   ${tagBarHTML(p, "main")}
   <div class="mise-list">${cards.length ? cards.map(c => miseCard(c, placed)).join("") : `<p class="empty">Nothing here yet. Paste your first snippet above.</p>`}</div>`;
 }
+// Delete sits top right of a note's first row. It asks "Delete? Yes / No" before anything is removed.
+const delBtn = c => `<button class="del-x" data-act="ask-delete" data-id="${c.id}" title="Delete" aria-label="Delete this note">×</button>`;
+const delConfirm = c => `<span class="del-confirm" role="group" aria-label="Confirm delete"><span class="small">Delete?</span><button class="mini danger-solid" data-act="delete-card" data-id="${c.id}">Yes</button><button class="mini" data-act="cancel-delete" data-id="${c.id}">No</button></span>`;
 const composeChips = () => ui.composeTags.map(t => `<span class="tag-chip">${esc(t)}<button class="tag-x" data-act="compose-tag-remove" data-tag="${esc(t)}" aria-label="Remove tag ${esc(t)}">×</button></span>`).join("");
 const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="${c.id}">
   <header class="card-head">
-    <div class="head-row">${tagsHTML(c)}</div>
-    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini danger" data-act="delete-card" data-id="${c.id}">Delete</button>${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
+    <div class="head-row top-row">${tagsHTML(c)}${delBtn(c)}</div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
   </header>
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
   <div class="snip-view" data-act="snip-edit" data-id="${c.id}" title="Click to edit"></div>
@@ -327,8 +330,8 @@ function boardHTML(p, placed) {
 }
 const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;z-index:${c.z}"`}>
   <header class="card-head">
-    <div class="head-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}</div>
-    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button><button class="mini danger" data-act="delete-card" data-id="${c.id}" title="Delete note" aria-label="Delete note">×</button>${inDraft(c, placed)}</div>
+    <div class="head-row top-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}${delBtn(c)}</div>
+    <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
   <div class="note-text">${esc(c.text)}</div>
 </div>`;
@@ -639,7 +642,27 @@ function setupDraft(p) {
 }
 
 // ---------- Events ----------
+// Close any open "Delete? Yes / No", putting the × back.
+function closeDeleteConfirms(except) {
+  clearTimeout(closeDeleteConfirms.t);
+  $$(".del-confirm").forEach(box => {
+    if (box === except) return;
+    const id = box.querySelector("[data-id]")?.dataset.id;
+    box.outerHTML = delBtn({ id });
+  });
+}
+function askDelete(btn) {
+  closeDeleteConfirms();
+  const c = { id: btn.dataset.id };
+  btn.outerHTML = delConfirm(c);
+  const box = $(`.del-confirm [data-act="cancel-delete"][data-id="${c.id}"]`);
+  box?.focus({ preventScroll: true }); // "No" has focus, so Enter or Space can't delete by accident
+  closeDeleteConfirms.t = setTimeout(() => closeDeleteConfirms(), 6000);
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape" && $(".del-confirm")) closeDeleteConfirms(); });
+
 document.addEventListener("click", async e => {
+  if (!e.target.closest(".del-confirm") && !e.target.closest('[data-act="ask-delete"]')) closeDeleteConfirms();
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const act = b.dataset.act, r = route(), p = r.p;
@@ -701,7 +724,10 @@ document.addEventListener("click", async e => {
       $$(".size-btn", b.parentElement).forEach(x => x.classList.toggle("on", x === b));
       break;
     }
+    case "ask-delete": askDelete(b); break;
+    case "cancel-delete": closeDeleteConfirms(); break;
     case "delete-card": {
+      clearTimeout(closeDeleteConfirms.t);
       const undo = snapshot(p);
       p.cards = p.cards.filter(c => c.id !== b.dataset.id); p.draft = p.draft.filter(d => d.card !== b.dataset.id);
       touch(p); render(); toast("Snippet deleted", undo);
