@@ -18,6 +18,8 @@ Each project goes through three steps:
 - **Tidy** packs notes of mixed sizes neatly, like a brick wall, with even gaps. Draft pieces come first, in draft order.
 - Notes snap to the grid when you move them, so edges line up.
 
+**Colour styles:** **Style** in the top bar picks one of six looks, the same as the Bridging Terms app: Bubblegum, Periscope, ArcticSpring, Sunflower Field, Olive Grove and Midnight Gold. **Plain** goes back to Auto, Light or Dark. Your choice is remembered.
+
 **Word cloud:** the **☁ Word cloud** button on the Scatterboard slides open a cloud of the most-used words in your notes. Bigger means used more. Click a word to find it on the board, and click it again to clear.
 - Every note is in the cloud by default. The **☁** button on a note leaves it out (or puts it back).
 - **Options › Tags in the cloud** turns a whole tag off. Its notes are left out even if their own ☁ is on, and the tag shows struck through on those notes.

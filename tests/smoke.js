@@ -15,7 +15,7 @@ window.unmuddleSmoke = async function () {
   const ptr = (target, kind, x, y) => target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y }));
   const visible = sel => qa(sel).filter(e => !e.classList.contains("nomatch") && e.offsetParent !== null);
   const others = () => JSON.stringify(S.projects.filter(p => p.name !== "__smoke__").map(p => [p.id, p.updated, p.cards.length]));
-  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen;
+  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen, styleBefore = S.prefs.style || "";
   let p;
   try {
     // ---------- Smart number spacing: the rule itself ----------
@@ -61,6 +61,28 @@ window.unmuddleSmoke = async function () {
     check("cloud: most used first", wc.words[0].key === "grace");
     const tp = S.projects.find(x => x.name === "Test");
     if (tp) check("cloud: real verses (read only)", cloudWords(tp).words.length > 0, cloudWords(tp).words.slice(0, 8).map(w => `${w.word} ${w.n}`).join(", "));
+
+    // ---------- Colour styles (same six as Bridging Terms) ----------
+    // Brightness of a computed colour, from "rgb(…)" or "color(srgb …)".
+    const lum = s => { const n = (s.match(/[\d.]+/g) || []).map(Number); const [r, g2, b2] = s.startsWith("color(") ? n.map(v => v * 255) : n; return .2126 * r + .7152 * g2 + .0722 * b2; };
+    await go("#/");
+    q('[data-act="style-menu"]').click(); await wait();
+    check("styles: menu lists Plain + 6 styles", !q("#style-menu").hidden && qa(".style-opt").length === 7, qa(".style-opt b").map(x => x.textContent).join(", "));
+    key(document.body, "Escape"); await wait();
+    const wantBg = { bubblegum: "#fff0f7", periscope: "#0f1b2d", arcticspring: "#f2f8fb", sunflower: "#fffaea", olive: "#f4f4ec", midnight: "#13151d" };
+    const hex = c => "#" + (c.match(/\d+/g) || []).slice(0, 3).map(v => (+v).toString(16).padStart(2, "0")).join("");
+    const styleBad = [];
+    for (const st of STYLES) {
+      q('[data-act="style-menu"]').click(); await wait(10);
+      q(`[data-act="set-style"][data-style="${st.id}"]`).click(); await wait(10);
+      const html = document.documentElement, bg = hex(getComputedStyle(document.body).backgroundColor);
+      if (html.dataset.theme !== st.id || html.dataset.tone !== st.tone || bg !== wantBg[st.id] || S.prefs.style !== st.id || q('[data-act="mode"]')) styleBad.push(`${st.id}: ${html.dataset.theme}/${html.dataset.tone} ${bg}`);
+    }
+    check("styles: each applies its colours and tone", !styleBad.length, styleBad.join("; ") || "6 styles");
+    check("styles: choice is saved", JSON.parse(localStorage["unmuddle-v1"]).prefs.style === "midnight");
+    q('[data-act="style-menu"]').click(); await wait(10);
+    q('[data-act="set-style"][data-style=""]').click(); await wait(10);
+    check("styles: Plain goes back to Auto/Light/Dark", !document.documentElement.dataset.theme.match(/bubblegum|periscope|arcticspring|sunflower|olive|midnight/) && !!q('[data-act="mode"]'));
 
     // ---------- Project ----------
     await go("#/");
@@ -242,6 +264,15 @@ window.unmuddleSmoke = async function () {
     check("cloud panel: closed by default", !q("#cloud-panel").classList.contains("open") && q("#cloud-panel").hasAttribute("inert"));
     q('[data-act="cloud-toggle"]').click(); await wait(350);
     check("cloud panel: opens, and that's remembered", q("#cloud-panel").classList.contains("open") && JSON.parse(localStorage["unmuddle-v1"]).prefs.cloudOpen === true && q('[data-act="cloud-toggle"]').classList.contains("on"));
+    // Cloud panel and its button sit on a surface a little lighter than the page, in every style.
+    const lighter = [];
+    for (const st of ["", ...STYLES.map(s => s.id)]) {
+      S.prefs.style = st; applyTheme(); await wait(10);
+      const page = lum(getComputedStyle(document.body).backgroundColor), card = getComputedStyle(q(".cloud-card")).backgroundColor, btn = getComputedStyle(q('[data-act="cloud-toggle"]')).backgroundColor;
+      if (!(lum(card) > page) || card !== btn) lighter.push(`${st || "plain"}: page ${Math.round(page)}, cloud ${Math.round(lum(card))}, button ${btn === card ? "same" : btn}`);
+    }
+    S.prefs.style = styleBefore; applyTheme();
+    check("cloud: panel and button lighter than the page, in every style", !lighter.length, lighter.join("; ") || "7 looks");
     check("cloud panel: content laid out and usable", q("#cloud-panel .cloud-card").offsetHeight > 60 && !q("#cloud-panel").hasAttribute("inert"), q("#cloud-panel .cloud-card").offsetHeight);
     const cw = k => qa(".cloud-word").find(x => x.dataset.word.toLowerCase() === k);
     check("cloud panel: shows the words", !!cw("grace") && !!cw("faith") && !cw("the"), qa(".cloud-word").map(x => x.textContent).join(" "));
@@ -409,7 +440,7 @@ window.unmuddleSmoke = async function () {
     check("no errors", false, err && err.stack || err);
   } finally {
     S.projects = S.projects.filter(x => x.name !== "__smoke__");
-    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore;
+    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore; S.prefs.style = styleBefore; applyTheme();
     ui.sift = ""; ui.wholeWord = false; ui.currentId = null;
     save();
     await go("#/");

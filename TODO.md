@@ -18,8 +18,11 @@
 
 All five phases are done.
 
+**Also done:** six colour styles matching Bridging Terms (Bubblegum, Periscope, ArcticSpring, Sunflower Field, Olive Grove, Midnight Gold), picked from "Style" in the top bar (`S.prefs.style`; `data-theme` = style, `data-tone` = light/dark). The word cloud panel and button use `--raised`, a surface a little lighter than the page.
+
+## To do
+- **Drag notes on the phone board** to reorder them, mapped back to PC positions so both views keep the same order.
+
 ## Ideas for later
-- A "Fix number spacing" action for snippets added before phase 3.
-- Reorder notes on the phone board (drag), mapped back to PC positions.
 - Rename or merge a tag across a whole project.
 - In the Pieces panel, long snippets are cut off at about 5 lines; maybe expand on click.

@@ -40,7 +40,7 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
   if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
   s.projects = s.projects.map(cleanProject).filter(Boolean);
-  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, ...(s.prefs || {}) };
+  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, style: "", ...(s.prefs || {}) };
   return s;
 }
 let saveTimer;
@@ -199,11 +199,23 @@ function nextSpot(p, w, taken = []) {
 
 // ---------- Theme ----------
 const mq = matchMedia("(prefers-color-scheme: dark)");
+// Six colour styles, the same as the Bridging Terms app. With no style, Auto / Light / Dark decides.
+const STYLES = [
+  { id: "bubblegum", name: "Bubblegum", note: "bright pink & purple", tone: "light", sw: ["#fff0f7", "#c2185b", "#8e24aa"], bar: "#ffe0ef" },
+  { id: "periscope", name: "Periscope", note: "navy, light blue, blue-grey", tone: "dark", sw: ["#0f1b2d", "#1a2a40", "#6cb8ff"], bar: "#0f1b2d" },
+  { id: "arcticspring", name: "ArcticSpring", note: "icy blue & spring green", tone: "light", sw: ["#eaf5fb", "#3a9ccf", "#117a55"], bar: "#eaf5fb" },
+  { id: "sunflower", name: "Sunflower Field", note: "golden petals, leaf green & warm soil", tone: "light", sw: ["#fff3c4", "#f6b700", "#3f7d20"], bar: "#fff3c4" },
+  { id: "olive", name: "Olive Grove", note: "sage olive, terracotta & cream", tone: "light", sw: ["#f4f4ec", "#56692a", "#9a4a26"], bar: "#eef1e2" },
+  { id: "midnight", name: "Midnight Gold", note: "deep ink blue with gold", tone: "dark", sw: ["#13151d", "#1d2030", "#f2c14e"], bar: "#12141c" },
+];
+const styleOf = id => STYLES.find(s => s.id === id);
 function applyTheme() {
-  const m = S.mode || "auto";
-  document.documentElement.dataset.theme = m === "auto" ? (mq.matches ? "dark" : "light") : m;
+  const m = S.mode || "auto", st = styleOf(S.prefs.style);
+  const tone = st ? st.tone : m === "auto" ? (mq.matches ? "dark" : "light") : m;
+  document.documentElement.dataset.tone = tone;
+  document.documentElement.dataset.theme = st ? st.id : tone;
   const meta = $('meta[name="theme-color"]');
-  if (meta) meta.content = document.documentElement.dataset.theme === "dark" ? "#282c30" : "#0f8b8d";
+  if (meta) meta.content = st ? st.bar : tone === "dark" ? "#282c30" : "#0f8b8d";
 }
 mq.addEventListener("change", applyTheme);
 phoneMQ.addEventListener("change", () => { if (route().view === "board") render(); });
@@ -221,10 +233,20 @@ function route() {
 window.addEventListener("hashchange", () => { ui.read = false; render(); window.scrollTo(0, 0); });
 
 // ---------- Rendering ----------
-const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#0f8b8d"/><rect x="9" y="12" width="14" height="11" rx="2.5" fill="#fff4b8" transform="rotate(-12 16 17.5)"/><rect x="26" y="8" width="13" height="10" rx="2.5" fill="#ffd9e2" transform="rotate(10 32.5 13)"/><rect x="43" y="14" width="12" height="10" rx="2.5" fill="#d6ebff" transform="rotate(-6 49 19)"/><rect x="12" y="34" width="40" height="5" rx="2.5" fill="#fff"/><rect x="12" y="43" width="40" height="5" rx="2.5" fill="#fff" opacity=".85"/><rect x="12" y="52" width="26" height="5" rx="2.5" fill="#fff" opacity=".7"/></svg>`;
+const LOGO = `<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" style="fill:var(--accent)"/><rect x="9" y="12" width="14" height="11" rx="2.5" fill="#fff4b8" transform="rotate(-12 16 17.5)"/><rect x="26" y="8" width="13" height="10" rx="2.5" fill="#ffd9e2" transform="rotate(10 32.5 13)"/><rect x="43" y="14" width="12" height="10" rx="2.5" fill="#d6ebff" transform="rotate(-6 49 19)"/><rect x="12" y="34" width="40" height="5" rx="2.5" fill="#fff"/><rect x="12" y="43" width="40" height="5" rx="2.5" fill="#fff" opacity=".85"/><rect x="12" y="52" width="26" height="5" rx="2.5" fill="#fff" opacity=".7"/></svg>`;
 
 function topbar(inner = "") {
-  return `<header class="top"><a class="brand" href="#/" title="All projects">${LOGO}<span>Unmuddle</span></a>${inner}<button class="btn mode" data-act="mode" title="Colour mode">${MODE_LABEL[S.mode || "auto"]}</button></header>`;
+  const st = styleOf(S.prefs.style);
+  return `<header class="top"><a class="brand" href="#/" title="All projects">${LOGO}<span>Unmuddle</span></a>${inner}
+    <span class="top-actions">
+      ${st ? "" : `<button class="btn" data-act="mode" title="Colour mode: Auto follows your device">${MODE_LABEL[S.mode || "auto"]}</button>`}
+      <span class="menu-wrap"><button class="btn" data-act="style-menu" aria-haspopup="true" aria-expanded="false" title="Colour style">${st ? `<span class="sw-dots">${st.sw.map(c => `<i style="background:${c}"></i>`).join("")}</span><span class="st-name">${esc(st.name)}</span>` : `🎨<span class="st-name"> Style</span>`}</button>
+        <div class="menu menu-right style-menu" id="style-menu" role="menu" hidden>
+          <p class="menu-title">Colour style</p>
+          <button class="style-opt ${st ? "" : "on"}" data-act="set-style" data-style="" role="menuitemradio" aria-checked="${!st}"><span class="sw-dots"><i style="background:#f6f7f8"></i><i style="background:#1d2023"></i><i style="background:#0f8b8d"></i></span><span><b>Plain</b><small>Auto, Light or Dark</small></span></button>
+          ${STYLES.map(s => `<button class="style-opt ${st?.id === s.id ? "on" : ""}" data-act="set-style" data-style="${s.id}" role="menuitemradio" aria-checked="${st?.id === s.id}"><span class="sw-dots">${s.sw.map(c => `<i style="background:${c}"></i>`).join("")}</span><span><b>${s.name}</b><small>${s.note}</small></span></button>`).join("")}
+        </div></span>
+    </span></header>`;
 }
 
 function render() {
@@ -410,7 +432,7 @@ function visibleCards(p) {
 function closeMenus() { $$(".menu").forEach(m => { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }); }
 
 // --- Word cloud panel (slides open above the board) ---
-const cloudToggleHTML = () => `<button class="btn ${S.prefs.cloudOpen ? "on" : ""}" data-act="cloud-toggle" aria-expanded="${S.prefs.cloudOpen}" aria-controls="cloud-panel">☁ Word cloud</button>`;
+const cloudToggleHTML = () => `<button class="btn cloud-toggle ${S.prefs.cloudOpen ? "on" : ""}" data-act="cloud-toggle" aria-expanded="${S.prefs.cloudOpen}" aria-controls="cloud-panel">☁ Word cloud</button>`;
 function cloudHTML(p) {
   // Phones get the top 30 words at a smaller scale, so the whole cloud fits without scrolling inside it.
   const phone = isPhone(), all = cloudWords(p), notes = all.notes, words = phone ? all.words.slice(0, 30) : all.words;
@@ -859,6 +881,15 @@ document.addEventListener("click", async e => {
 
   switch (act) {
     case "mode": S.mode = { auto: "light", light: "dark", dark: "auto" }[S.mode || "auto"]; save(); render(); break;
+    case "style-menu": {
+      const menu = $("#style-menu"), open = menu.hidden;
+      closeMenus();
+      if (!open) break;
+      menu.hidden = false; b.setAttribute("aria-expanded", "true");
+      menu.querySelector(".style-opt.on")?.focus({ preventScroll: true });
+      break;
+    }
+    case "set-style": S.prefs.style = b.dataset.style; save(); closeMenus(); render(); break;
 
     case "rename": {
       const pr = proj(b.dataset.id); if (!pr) break;
