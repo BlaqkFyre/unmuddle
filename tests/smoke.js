@@ -41,6 +41,9 @@ window.unmuddleSmoke = async function () {
     check("number spacing: counts changes", fixNumberSpacing("4I 5For 5km").count === 2 && fixNumberSpacing("5km").count === 0);
 
     // ---------- Word cloud: counting ----------
+    // Greek/Hebrew grouping needs the word lists, so load them first (results then don't depend on timing).
+    loadLexicon("greek"); loadLexicon("hebrew");
+    for (let i = 0; i < 80 && !(LEX.greek && LEX.hebrew); i++) await wait(50);
     const wp = cleanProject({ id: "wc", name: "wc", cards: [
       { id: "w1", text: "4I always thank my God for you because of the grace of God.\n5For you were made rich in every way." },
       { id: "w2", text: "God's grace is enough. Grace, grace, GRACE! The 2nd time 5km away." },
@@ -65,7 +68,7 @@ window.unmuddleSmoke = async function () {
     const gh = cloudWords(cleanProject({ id: "gh", name: "gh", cards: [
       { id: "g1", text: "ἀγάπη καὶ ὁ θεὸς ἀγάπη ἐστίν. αγαπη!" },
       { id: "h1", text: "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ׃" },
-    ] }), 1), GH = k => gh.words.find(w => w.key === foldWord(k));
+    ] }), 1), GH = k => gh.words.find(w => w.forms.some(([f]) => foldWord(f) === foldWord(k))); // find an entry by any of its spellings
     check("cloud: Greek words counted, accents merged", GH("ἀγάπη")?.n === 3 && GH("ἀγάπη").word === "ἀγάπη" && !!GH("θεὸς"), JSON.stringify(GH("ἀγάπη")));
     check("cloud: Greek function words skipped", !GH("καὶ") && !GH("ὁ") && !GH("ἐστίν"));
     check("cloud: Hebrew words kept whole (vowel points don't split them)", !!GH("בְּרֵאשִׁית") && !!GH("אֱלֹהִים") && GH("אֱלֹהִים").word === "אֱלֹהִים" && !gh.words.some(w => [...w.key].length === 1));
@@ -518,16 +521,39 @@ window.unmuddleSmoke = async function () {
     const gp = cleanProject({ id: "smoke-gh", name: "__smoke__", cards: [
       { id: "sg1", text: "ἀγάπη ἀγάπη ἀγάπη θεοῦ θεοῦ χάριτι χάριτι faith faith", x: 48, y: 48 },
       { id: "sg2", text: "בְּרֵאשִׁית בְּרֵאשִׁית בָּרָא אֱלֹהִים אֱלֹהִים faith", x: 432, y: 48 },
+      { id: "sg3", text: "θεός θεόν εἴτε εἴτε αὐτοῦ αὐτῷ God God's הָאָרֶץ וְהָאָרֶץ אֶרֶץ", x: 816, y: 48 },
     ] });
     S.projects.push(gp);
     const cloudWas = S.prefs.cloudOpen; S.prefs.cloudOpen = true;
     await go(`#/p/${gp.id}/board`);
     for (let i = 0; i < 60 && !(LEX.greek && LEX.hebrew); i++) await wait(50); // the lists load on first use
     await wait(60);
-    const gw = k => qa(".cloud-word").find(x => foldWord(x.dataset.word) === foldWord(k));
+    const gw = k => qa(".cloud-word").find(x => foldWord(x.dataset.word) === foldWord(k)); // by the label shown
     check("meanings: Greek and Hebrew lists load when needed", !!LEX.greek && !!LEX.hebrew);
-    check("meanings: hover shows English (Greek)", /“God” \(θεός, theos\)/.test(gw("θεοῦ")?.title) && /“love”/.test(gw("ἀγάπη")?.title) && gw("ἀγάπη").classList.contains("has-gloss"), gw("θεοῦ")?.title);
-    check("meanings: hover shows English (Hebrew, with prefix)", /“first: beginning”/.test(gw("בְּרֵאשִׁית")?.title) && /“God”/.test(gw("אֱלֹהִים")?.title) && gw("אֱלֹהִים").getAttribute("dir") === "rtl", gw("בְּרֵאשִׁית")?.title);
+    check("meanings: hover shows English (Greek)", /θεός \(theos\) “God”/.test(gw("θεός")?.title) && /“love”/.test(gw("ἀγάπη")?.title) && gw("ἀγάπη").classList.contains("has-gloss"), gw("θεός")?.title);
+    check("meanings: hover shows English (Hebrew, with prefix)", /“first: beginning”/.test(gw("רֵאשִׁית")?.title) && /“God”/.test(gw("אֱלֹהִים")?.title) && gw("אֱלֹהִים").getAttribute("dir") === "rtl", gw("רֵאשִׁית")?.title);
+
+    // Grouping: every spelling counts under its dictionary word; function words skipped by dictionary word.
+    check("grouping: θεοῦ ×2, θεός, θεόν → one θεός entry of 4", /4 times in 2 notes: θεοῦ ×2, θεός, θεόν/.test(gw("θεός")?.title) && !gw("θεοῦ") && !gw("θεόν"), gw("θεός")?.title);
+    check("grouping: Hebrew prefixes don't split a word (הָאָרֶץ, וְהָאָרֶץ, אֶרֶץ)", /3 times in 1 note/.test(gw("אֶרֶץ")?.title) && !gw("הָאָרֶץ") && !gw("וְהָאָרֶץ"), gw("אֶרֶץ")?.title);
+    check("grouping: εἴτε and forms of αὐτός skipped", !gw("εἴτε") && !gw("αὐτός") && !gw("αὐτοῦ"));
+    check("grouping: English God stays separate by default", /2 times in 1 note/.test(gw("God")?.title) && !gw("God").classList.contains("has-gloss"));
+    gw("θεός").click(); await wait();
+    check("grouping: clicking finds every spelling", qa(".note-text mark").length === 4 && qa(".note.match").length === 2 && /θεοῦ ×2, θεός, θεόν/.test(q(".cloud-selected .sel-forms")?.textContent) && gw("θεός").classList.contains("on"), `${qa(".note-text mark").length} marks; ${q(".cloud-selected")?.textContent.replace(/\s+/g, " ")}`);
+    gw("θεός").click(); await wait();
+    check("grouping: click again clears", q("#sift").value === "" && !qa(".note-text mark").length && !ui.siftGroup);
+
+    // Option: group by meaning across languages (saved with the project).
+    if (!q(".cloud-options").open) { q(".cloud-options summary").click(); await wait(); }
+    const bm = q("#cloud-by-meaning"); bm.checked = true; bm.dispatchEvent(new Event("change", { bubbles: true })); await wait();
+    check("by meaning: God, θεός and אֱלֹהִים become one entry", /8 times in 3 notes/.test(gw("God")?.title) && !gw("θεός") && !gw("אֱלֹהִים") && gp.cloudByMeaning === true, gw("God")?.title);
+    check("by meaning: Hebrew 'land' labelled in English", !!gw("land") && /אֶרֶץ/.test(gw("land").title), qa(".cloud-word").map(x => x.dataset.word).join(" "));
+    check("by meaning: saved with the project", JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === gp.id).cloudByMeaning === true);
+    gw("God").click(); await wait();
+    check("by meaning: clicking finds it in every language", qa(".note-text mark").length === 8 && qa(".note.match").length === 3, `${qa(".note-text mark").length} marks`);
+    gw("God").click(); await wait();
+    const bm2 = q("#cloud-by-meaning"); bm2.checked = false; bm2.dispatchEvent(new Event("change", { bubbles: true })); await wait();
+    check("by meaning: off again separates them", !!gw("θεός") && !!gw("אֱלֹהִים") && /2 times/.test(gw("God")?.title) && gp.cloudByMeaning === false);
     check("meanings: English words have none", !gw("faith").classList.contains("has-gloss"));
     gw("ἀγάπη").click(); await wait();
     check("selected word: bar shows word, meaning and count", /ἀγάπη/.test(q(".cloud-selected")?.textContent) && /“love”/.test(q(".cloud-selected .sel-gloss")?.textContent) && /3 times in 1 note/.test(q(".cloud-selected").textContent), q(".cloud-selected")?.textContent.replace(/\s+/g, " "));

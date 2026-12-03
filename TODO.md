@@ -26,6 +26,8 @@ All five phases are done.
 
 **Also done:** drag notes on the phone board by their ⠿ grip (`setupPhoneDrag()`), with the others sliding aside live. On drop, `moveInReadingOrder()` keeps the PC board in the same order with the least change: the note joins the row of the note it now precedes, the rest of that row slides right, and if needed the rows below drop by whole 120px bands (so their order holds). Undo is offered. Stress-tested on 15,000 random moves. Narrow phone notes: size buttons get their own full-width line, and "+ tag" stays on one line.
 
+**Also done:** Greek/Hebrew forms grouped under their dictionary word in the cloud (`cloudWords` entries carry `forms` and `lemmas`), with the spellings in the tooltip and selected-word bar; clicking an entry searches all its spellings (`ui.siftGroup`). Function words skipped by dictionary word (more Greek: εἴτε, πλήν, ἑαυτοῦ…, and "say"/"be" verbs to match English). Per-project option `cloudByMeaning`: Greek/Hebrew join English words of the same meaning (`meaningOf()`), labelled by the English word used in the notes, else the first word of the gloss.
+
 ## To do
 - (nothing open)
 

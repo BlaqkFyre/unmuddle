@@ -79,7 +79,8 @@ function cleanProject(p) {
   const lowerList = list => [...new Set((Array.isArray(list) ? list : []).map(x => normTag(x).toLowerCase()).filter(Boolean))];
   return { id: String(p.id), name: String(p.name || "Untitled project"), title: String(p.title ?? ""), created: Number(p.created) || now(), updated: Number(p.updated) || now(), cards, draft,
     cloudOffTags: lowerList(p.cloudOffTags), // tags whose notes are left out of the word cloud
-    cloudIgnore: lowerList(p.cloudIgnore) }; // extra words the word cloud skips
+    cloudIgnore: lowerList(p.cloudIgnore), // extra words the word cloud skips
+    cloudByMeaning: p.cloudByMeaning === true }; // word cloud: group Greek/Hebrew with English words of the same meaning
 }
 
 const getCard = (p, id) => p.cards.find(c => c.id === id);
@@ -134,9 +135,12 @@ const CLOUD_STOP_GR = new Set(`ο η το οι αι τα του τησ των τ
 εν εισ εκ εξ απο δια δι επι επ εφ κατα κατ καθ μετα μετ μεθ παρα παρ περι προσ υπο υπ υφ υπερ συν αντι προ ου ουκ ουχ μη μηδε ουδε ουτε μητε
 αυτοσ αυτου αυτω αυτον αυτη αυτησ αυτην αυτο αυτοι αυτων αυτοισ αυτουσ αυται αυτα εγω μου εμου μοι εμοι με εμε ημεισ ημων ημιν ημασ συ σου σοι σε
 υμεισ υμων υμιν υμασ οσ ησ ω ην ον ων οισ αισ ουσ ασ α τισ τι τινοσ τινι τινα ουτοσ αυτη τουτο τουτου τουτω τουτον ταυτα τουτων εκεινοσ εκεινου
-ειμι ει εστιν εστι εσμεν εστε εισιν ην ησαν ειναι εσται εσομαι ων ουσα ον αν ιδου γε δη ετι ηδη νυν ουτωσ πωσ που ποτε οταν οτε εωσ`.split(/\s+/));
+ειμι ει εστιν εστι εσμεν εστε εισιν ην ησαν ειναι εσται εσομαι ων ουσα ον αν ιδου γε δη ετι ηδη νυν ουτωσ πωσ που ποτε οταν οτε εωσ
+ειτε πλην οπωσ διο διοτι καν μηποτε ωσπερ ωσει αρα ουχι ουδεισ ουδεν μηδεισ μηδεν εαυτου εαυτω εαυτον εαυτοισ εαυτων εαυτουσ αλληλων
+αλληλουσ αλληλοισ εκεινη εκεινο εκεινων εκεινοι τινεσ τινων τινασ τοιουτοσ τοσουτοσ εμοσ σοσ ημετεροσ υμετεροσ λεγω ειπον φημι`.split(/\s+/));
 const CLOUD_STOP_HE = new Set(`את ו ה ב ל מ כ ש על אל מן מ כי אשר לא גם כל כל הוא היא הם המה הן אני אנכי אתה את אתם אנחנו זה זאת אלה
-אם או עד עם יש אין לו לי לך לה להם לכם בו בה בם כן הנה ויאמר ויהי ואת וכל ולא כאשר על-כן אך רק אז עתה פן למען`.split(/\s+/));
+אם או עד עם יש אין לו לי לך לה להם לכם בו בה בם כן הנה ויאמר ויהי ואת וכל ולא כאשר על-כן אך רק אז עתה פן למען אמר היה אנו`.split(/\s+/));
+// (λέγω/εἶπον/φημί and אָמַר are "say", היה is "be": skipped like English say/said/is.)
 const CLOUD_MAX = 60;
 const CLOUD_MIN = 2; // a word has to be used at least this many times to show in the cloud
 // A word's key for counting and matching: no accents or vowel points, lower case, Greek final ς as σ.
@@ -179,26 +183,59 @@ function cloudReason(p, c) {
   return c.cloud === false ? "note" : "on";
 }
 const inCloud = (p, c) => cloudReason(p, c) === "on";
+const lemmaKey = g => foldWord(g[0]).replace(/[^\p{L}]/gu, "");
+// Group by meaning (optional, per project): the English word a Greek/Hebrew gloss stands for, e.g. “God” → "god".
+// Prefers a gloss word that's also used in English in the notes, so θεός joins the English "God" entry.
+function meaningOf(gloss, english) {
+  const words = (gloss.match(/\p{L}+/gu) || []).filter(t => t.length > 2 && !CLOUD_STOP.has(t.toLowerCase()));
+  if (!words.length) return null;
+  const inNotes = words.filter(t => english.has(t.toLowerCase())).sort((a, b) => english.get(b.toLowerCase()) - english.get(a.toLowerCase()));
+  const label = inNotes[0] || words[0]; // "land: country/planet" → land
+  return { key: label.toLowerCase(), label };
+}
+
 // Count words across the notes in the cloud. Numbers are skipped (so verse numbers never show),
 // "God's" counts as "God", capitals and accents/vowel points don't split a word, and the spelling shown is the most common one.
-// Greek and Hebrew words keep their accents and vowel points (letters + marks), and skip their own function words.
+// Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός), and function words are skipped
+// by their dictionary word too. With p.cloudByMeaning on, they also join English words of the same meaning.
+// Each entry: { key, word (label), n, notes, forms: [[spelling, count]…] most used first, lemmas: [[dictionary form, translit, gloss]…] }
 function cloudWords(p, min = CLOUD_MIN) {
-  const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore.map(foldWord)), m = new Map();
+  const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore.map(foldWord));
+  const items = [], english = new Map();
   for (const c of notes) {
-    const seen = new Set();
     for (let w of c.text.match(/[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu) || []) {
       w = w.replace(/['’]s$/iu, "").normalize("NFC");
-      const k = foldWord(w);
-      if (!k || isCloudStop(k) || ignore.has(k)) continue;
-      let e = m.get(k);
-      if (!e) m.set(k, e = { key: k, n: 0, notes: 0, forms: new Map() });
-      e.n++; e.forms.set(w, (e.forms.get(w) || 0) + 1);
-      if (!seen.has(k)) { seen.add(k); e.notes++; }
+      const fk = foldWord(w);
+      if (!fk || isCloudStop(fk)) continue;
+      const g = glossFor(w), lk = g && lemmaKey(g);
+      if (lk && isCloudStop(lk)) continue; // e.g. any form of αὐτός, or אֲשֶׁר with a prefix
+      items.push({ c, w, fk, g, lk });
+      if (!g && !isGreek(w) && !isHebrew(w)) english.set(fk, (english.get(fk) || 0) + 1);
     }
   }
-  const words = [...m.values()].map(e => ({ key: e.key, n: e.n, notes: e.notes,
-    word: [...e.forms].sort((a, b) => b[1] - a[1] || (a[0] === a[0].toLowerCase() ? -1 : 1))[0][0] }))
-    .filter(w => w.n >= min).sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, CLOUD_MAX);
+  const m = new Map();
+  for (const it of items) {
+    let key = it.lk || it.fk, label = it.g ? it.g[0] : null;
+    if (p.cloudByMeaning && it.g) { const mo = meaningOf(it.g[2], english); if (mo) { key = mo.key; label = null; it.meaning = mo.label; } }
+    if (ignore.has(key) || ignore.has(it.fk) || (it.lk && ignore.has(it.lk))) continue;
+    let e = m.get(key);
+    if (!e) m.set(key, e = { key, n: 0, noteSet: new Set(), forms: new Map(), lemmas: new Map(), labels: new Map(), meaning: null });
+    e.n++; e.noteSet.add(it.c.id);
+    e.forms.set(it.w, (e.forms.get(it.w) || 0) + 1);
+    if (it.g) e.lemmas.set(it.g[0], it.g);
+    if (label) e.labels.set(label, (e.labels.get(label) || 0) + 1);
+    if (it.meaning) e.meaning = e.meaning || it.meaning;
+  }
+  const byCount = mp => [...mp].sort((a, b) => b[1] - a[1]); // most used first; ties keep the order first seen
+  const isLower = s => s === s.toLowerCase();
+  const lowerFirst = list => [...list].sort((a, b) => b[1] - a[1] || isLower(b[0]) - isLower(a[0]));
+  const words = [...m.values()].map(e => {
+    const forms = byCount(e.forms), englishForms = lowerFirst(forms.filter(([f]) => !isGreek(f) && !isHebrew(f)));
+    // Label: the English word if there is one (lower case on a tie: "grace" over "Grace"); else the dictionary
+    // word; else (by meaning) the English meaning.
+    const word = englishForms.length ? englishForms[0][0] : e.labels.size ? byCount(e.labels)[0][0] : e.meaning || forms[0][0];
+    return { key: e.key, word, n: e.n, notes: e.noteSet.size, forms, lemmas: [...e.lemmas.values()] };
+  }).filter(w => w.n >= min).sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, CLOUD_MAX);
   return { words, notes: notes.length };
 }
 
@@ -296,7 +333,7 @@ function render() {
   applyTheme();
   const r = route(), app = $("#app");
   if (!r.p) { app.innerHTML = homeHTML(); document.title = "Unmuddle"; return; }
-  if (ui.pid !== r.p.id) { ui.pid = r.p.id; ui.sift = ""; ui.tags = []; ui.umTags = []; ui.composeTags = []; }
+  if (ui.pid !== r.p.id) { ui.pid = r.p.id; ui.sift = ""; ui.siftGroup = null; ui.tags = []; ui.umTags = []; ui.composeTags = []; }
   const keys = new Set(projectTags(r.p).map(t => t.key)); // drop filters for tags that no longer exist
   ui.tags = ui.tags.filter(k => keys.has(k)); ui.umTags = ui.umTags.filter(k => keys.has(k));
   const cloudPos = cloudScroll(); // the cloud keeps its own scroll through a redraw
@@ -509,32 +546,45 @@ function visibleCards(p) {
 }
 function closeMenus() { $$(".menu").forEach(m => { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); }); }
 
+// Which cloud entry is selected: the one whose spellings are being searched, or the plain word in Sift.
+function activeCloudKey() {
+  if (!ui.wholeWord || !ui.sift.trim()) return "";
+  if (ui.siftGroup && ui.sift.trim() === ui.siftGroup.label) return ui.siftGroup.key;
+  return foldWord(ui.sift.trim());
+}
 // --- Word cloud panel (slides open above the board) ---
 const cloudToggleHTML = () => `<button class="btn cloud-toggle ${S.prefs.cloudOpen ? "on" : ""}" data-act="cloud-toggle" aria-expanded="${S.prefs.cloudOpen}" aria-controls="cloud-panel">☁ Word cloud</button>`;
 function cloudHTML(p) {
   // Phones get the top 30 words at a smaller scale, so the whole cloud fits without scrolling inside it.
   const phone = isPhone(), all = cloudWords(p), notes = all.notes, words = phone ? all.words.slice(0, 30) : all.words;
   const hi = words[0]?.n || 1, lo = words[words.length - 1]?.n || 1, range = phone ? 1.05 : 1.45;
-  const active = ui.wholeWord && ui.sift.trim() ? foldWord(ui.sift.trim()) : "";
+  const active = activeCloudKey();
   const times = w => `${w.n === 1 ? "once" : w.n + " times"} in ${plural(w.notes, "note")}`;
+  // "θεός (theos) “God”" for each dictionary word in the entry, and "θεοῦ ×2, θεὸς, θεόν" for its spellings.
+  const meanings = w => w.lemmas.map(g => `${g[0]}${g[1] ? ` (${g[1]})` : ""} “${g[2]}”`).join(" · ");
+  const breakdown = w => w.forms.length > 1 ? w.forms.map(([f, n]) => n > 1 ? `${f} ×${n}` : f).join(", ") : "";
+  const dirOf = word => isHebrew(word) ? ' dir="rtl" lang="he"' : isGreek(word) ? ' lang="grc"' : "";
   // Biggest words in the middle, smaller ones spreading out to both sides.
   const ordered = [];
   words.forEach((w, i) => (i % 2 ? ordered.push(w) : ordered.unshift(w)));
   const cloud = ordered.map(w => {
     const t = hi === lo ? 1 : Math.sqrt((w.n - lo) / (hi - lo)); // 0 (least used) … 1 (most used)
-    const tier = t > .66 ? 3 : t > .33 ? 2 : 1, g = glossFor(w.word);
-    const tip = g ? `${w.word} — ${glossText(g)}. ${times(w)}.` : `${w.word}: ${times(w)}. Click to find it.`;
-    return `<button class="cloud-word w${tier} ${w.key === active ? "on" : ""} ${g ? "has-gloss" : ""}" style="font-size:${(.85 + t * range).toFixed(2)}rem" data-act="cloud-word" data-word="${esc(w.word)}" title="${esc(tip)}"${isHebrew(w.word) ? ' dir="rtl" lang="he"' : isGreek(w.word) ? ' lang="grc"' : ""}>${esc(w.word)}</button>`;
+    const tier = t > .66 ? 3 : t > .33 ? 2 : 1;
+    const tip = w.lemmas.length
+      ? `${w.word} — ${meanings(w)}. ${times(w)}${breakdown(w) ? `: ${breakdown(w)}` : ""}. Click to find it.`
+      : `${w.word}: ${times(w)}${breakdown(w) ? ` (${breakdown(w)})` : ""}. Click to find it.`;
+    return `<button class="cloud-word w${tier} ${w.key === active ? "on" : ""} ${w.lemmas.length ? "has-gloss" : ""}" style="font-size:${(.85 + t * range).toFixed(2)}rem" data-act="cloud-word" data-key="${esc(w.key)}" data-word="${esc(w.word)}" title="${esc(tip)}"${dirOf(w.word)}>${esc(w.word)}</button>`;
   }).join("");
-  // The selected word: how often it's used, its English meaning (Greek/Hebrew), and a way to hide it.
-  const sel = active && all.words.find(w => w.key === active), sg = sel && glossFor(sel.word);
+  // The selected word: how often it's used, its meaning(s), its spellings, and a way to hide it.
+  const sel = active && all.words.find(w => w.key === active);
   const selBar = sel ? `<div class="cloud-selected" role="status">
-      <span class="sel-word"${isHebrew(sel.word) ? ' dir="rtl" lang="he"' : ""}>${esc(sel.word)}</span>
-      ${sg ? `<span class="sel-gloss">${esc(glossText(sg))}</span>` : ""}
+      <span class="sel-word"${dirOf(sel.word)}>${esc(sel.word)}</span>
+      ${sel.lemmas.length ? `<span class="sel-gloss">${esc(meanings(sel))}</span>` : ""}
       <span class="muted small">${times(sel)}</span>
+      ${breakdown(sel) ? `<span class="sel-forms small">${esc(breakdown(sel))}</span>` : ""}
       <span class="spacer"></span>
       <button class="mini" data-act="cloud-hide-word" data-word="${esc(sel.key)}" data-label="${esc(sel.word)}" title="Leave this word out of the cloud (undo any time in Options › Ignore words)">Hide from cloud</button>
-      <button class="mini" data-act="cloud-word" data-word="${esc(sel.word)}">Clear</button>
+      <button class="mini" data-act="cloud-word" data-key="${esc(sel.key)}" data-word="${esc(sel.word)}">Clear</button>
     </div>` : "";
   const tags = projectTags(p), ign = p.cloudIgnore;
   const side = cloudSide();
@@ -550,7 +600,9 @@ function cloudHTML(p) {
       <div class="opt-row"><span class="opt-label">Ignore words</span>
         ${ign.map(w => `<span class="tag-chip">${esc(w)}<button class="tag-x" data-act="cloud-unignore" data-word="${esc(w)}" aria-label="Stop ignoring ${esc(w)}">×</button></span>`).join("")}
         <input class="tag-input" id="cloud-ignore" placeholder="+ word" maxlength="40" aria-label="Add a word for the cloud to ignore"></div>
-      <p class="credit">Hover over a Greek or Hebrew word (or select it) for its English meaning. Meanings from <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> data by Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+      <div class="opt-row"><span class="opt-label">Languages</span>
+        <label class="check opt-check"><input type="checkbox" id="cloud-by-meaning" ${p.cloudByMeaning ? "checked" : ""}> Group by meaning across languages <span class="muted small">(God · θεός · אֱלֹהִים as one word)</span></label></div>
+      <p class="credit">Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός). Hover over one (or select it) for its English meaning and spellings. Meanings from <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> data by Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
     </details>
   </div></div></section>`;
 }
@@ -624,10 +676,13 @@ function grow(el) { el.style.height = "auto"; el.style.height = el.scrollHeight 
 // The search as a regular expression: ignores capitals; with "whole word" on, "grace" doesn't match "graceful".
 // Accents and vowel points are ignored, so "αγαπη" finds "ἀγάπης" and "cafe" finds "café".
 // The text is searched in decomposed form (letters and marks apart), which looks the same on screen.
+// A selected cloud entry searches all its spellings at once (θεός, θεοῦ, θεόν…), while its label shows in the box.
+const siftPattern = q => [...foldWord(q)].map(ch => /\s/.test(ch) ? "\\s+" : ch === "σ" ? "[σς]\\p{M}*" : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\p{M}*").join("").replace(/(\\s\+)+/g, "\\s+");
 function siftRegex() {
   const q = ui.sift.trim();
   if (!q) return null;
-  const safe = [...foldWord(q)].map(ch => /\s/.test(ch) ? "\\s+" : ch === "σ" ? "[σς]\\p{M}*" : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\p{M}*").join("").replace(/(\\s\+)+/g, "\\s+");
+  const group = ui.siftGroup && q === ui.siftGroup.label ? ui.siftGroup.forms : null;
+  const safe = group ? `(?:${group.map(siftPattern).sort((a, b) => b.length - a.length).join("|")})` : siftPattern(q);
   return new RegExp(ui.wholeWord ? `(?<![\\p{L}\\p{N}\\p{M}])${safe}(?![\\p{L}\\p{N}\\p{M}])` : safe, "giu");
 }
 const countMatches = (text, re) => re ? (text.normalize("NFD").match(re) || []).length : 0;
@@ -1155,11 +1210,15 @@ document.addEventListener("click", async e => {
       b.classList.toggle("on", S.prefs.cloudOpen); b.setAttribute("aria-expanded", S.prefs.cloudOpen);
       break;
     }
-    case "cloud-word": { // find the word on the board; clicking the same word again clears the search
-      const w = b.dataset.word, same = ui.wholeWord && foldWord(ui.sift.trim()) === foldWord(w);
+    case "cloud-word": { // find the word (every spelling of it) on the board; clicking the same word again clears the search
+      const key = b.dataset.key, entry = cloudWords(p).words.find(w => w.key === key), same = activeCloudKey() === key;
       // A cloud word searches whole words; clearing it puts Whole word back how you had it.
-      if (same) { ui.sift = ""; ui.wholeWord = !!ui.wholeWordBefore; ui.wholeWordBefore = null; }
-      else { if (ui.wholeWordBefore == null) ui.wholeWordBefore = ui.wholeWord; ui.sift = w; ui.wholeWord = true; }
+      if (same || !entry) { ui.sift = ""; ui.siftGroup = null; ui.wholeWord = !!ui.wholeWordBefore; ui.wholeWordBefore = null; }
+      else {
+        if (ui.wholeWordBefore == null) ui.wholeWordBefore = ui.wholeWord;
+        ui.sift = entry.word; ui.wholeWord = true;
+        ui.siftGroup = { key, label: entry.word, forms: entry.forms.map(f => f[0]) };
+      }
       ui.currentId = null;
       render();
       if (!same) siftJump(1);
@@ -1183,7 +1242,7 @@ document.addEventListener("click", async e => {
     case "cloud-hide-word": { // add the selected word to this project's ignore list
       const k = b.dataset.word, label = b.dataset.label;
       if (!p.cloudIgnore.includes(k)) p.cloudIgnore.push(k);
-      ui.sift = ""; ui.currentId = null;
+      ui.sift = ""; ui.siftGroup = null; ui.currentId = null;
       if (ui.wholeWordBefore != null) { ui.wholeWord = ui.wholeWordBefore; ui.wholeWordBefore = null; }
       touch(p); render();
       toast(`“${label}” hidden from the cloud`, () => { p.cloudIgnore = p.cloudIgnore.filter(w => w !== k); touch(p); render(); });
@@ -1273,7 +1332,7 @@ document.addEventListener("submit", e => {
 
 document.addEventListener("input", e => {
   const el = e.target, p = route().p;
-  if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; ui.wholeWordBefore = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
+  if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; ui.wholeWordBefore = null; ui.siftGroup = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
   if (!p) return;
   if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
   else if (el.dataset.hedit) { const d = p.draft.find(x => x.id === el.dataset.hedit); if (d) { d.text = el.value; touch(p, true); } }
@@ -1282,6 +1341,12 @@ document.addEventListener("input", e => {
 document.addEventListener("change", e => {
   if (e.target.id === "mise-split") ui.split = e.target.checked;
   if (e.target.id === "num-space") { S.prefs.numberSpacing = e.target.checked; save(); }
+  if (e.target.id === "cloud-by-meaning") { // regroup the cloud; a selected word may no longer exist as it was
+    const p = route().p; if (!p) return;
+    p.cloudByMeaning = e.target.checked;
+    if (ui.siftGroup) { ui.sift = ""; ui.siftGroup = null; ui.wholeWord = !!ui.wholeWordBefore; ui.wholeWordBefore = null; }
+    touch(p); render();
+  }
   if (e.target.id === "draft-title" && !e.target.value.trim()) { e.target.value = route().p?.name || ""; }
 });
 document.addEventListener("keydown", e => {
