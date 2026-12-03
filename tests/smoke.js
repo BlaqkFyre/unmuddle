@@ -83,9 +83,9 @@ window.unmuddleSmoke = async function () {
     const lum = s => { const n = (s.match(/[\d.]+/g) || []).map(Number); const [r, g2, b2] = s.startsWith("color(") ? n.map(v => v * 255) : n; return .2126 * r + .7152 * g2 + .0722 * b2; };
     await go("#/");
     q('[data-act="style-menu"]').click(); await wait();
-    check("styles: menu lists Plain + 6 styles", !q("#style-menu").hidden && qa(".style-opt").length === 7, qa(".style-opt b").map(x => x.textContent).join(", "));
+    check("styles: menu lists Plain + every style", !q("#style-menu").hidden && qa(".style-opt").length === STYLES.length + 1 && STYLES.length === 8, qa(".style-opt b").map(x => x.textContent).join(", "));
     key(document.body, "Escape"); await wait();
-    const wantBg = { bubblegum: "#fff0f7", periscope: "#0f1b2d", arcticspring: "#f2f8fb", sunflower: "#fffaea", olive: "#f4f4ec", midnight: "#13151d" };
+    const wantBg = { bubblegum: "#fff0f7", periscope: "#0f1b2d", arcticspring: "#f2f8fb", sunflower: "#fffaea", olive: "#f4f4ec", midnight: "#13151d", boardroom: "#241512", techoffice: "#0d1512" };
     const hex = c => "#" + (c.match(/\d+/g) || []).slice(0, 3).map(v => (+v).toString(16).padStart(2, "0")).join("");
     const styleBad = [];
     for (const st of STYLES) {
@@ -94,11 +94,11 @@ window.unmuddleSmoke = async function () {
       const html = document.documentElement, bg = hex(getComputedStyle(document.body).backgroundColor);
       if (html.dataset.theme !== st.id || html.dataset.tone !== st.tone || bg !== wantBg[st.id] || S.prefs.style !== st.id || q('[data-act="mode"]')) styleBad.push(`${st.id}: ${html.dataset.theme}/${html.dataset.tone} ${bg}`);
     }
-    check("styles: each applies its colours and tone", !styleBad.length, styleBad.join("; ") || "6 styles");
-    check("styles: choice is saved", JSON.parse(localStorage["unmuddle-v1"]).prefs.style === "midnight");
+    check("styles: each applies its colours and tone", !styleBad.length, styleBad.join("; ") || `${STYLES.length} styles`);
+    check("styles: choice is saved", JSON.parse(localStorage["unmuddle-v1"]).prefs.style === STYLES.at(-1).id);
     q('[data-act="style-menu"]').click(); await wait(10);
     q('[data-act="set-style"][data-style=""]').click(); await wait(10);
-    check("styles: Plain goes back to Auto/Light/Dark", !document.documentElement.dataset.theme.match(/bubblegum|periscope|arcticspring|sunflower|olive|midnight/) && !!q('[data-act="mode"]'));
+    check("styles: Plain goes back to Auto/Light/Dark", !STYLES.some(s => s.id === document.documentElement.dataset.theme) && !!q('[data-act="mode"]'));
 
     // ---------- Phone drag: moving a note in reading order keeps the PC board in the same order ----------
     {
@@ -315,7 +315,7 @@ window.unmuddleSmoke = async function () {
       if (!(lum(card) > page) || card !== btn) lighter.push(`${st || "plain"}: page ${Math.round(page)}, cloud ${Math.round(lum(card))}, button ${btn === card ? "same" : btn}`);
     }
     S.prefs.style = styleBefore; applyTheme();
-    check("cloud: panel and button lighter than the page, in every style", !lighter.length, lighter.join("; ") || "7 looks");
+    check("cloud: panel and button lighter than the page, in every style", !lighter.length, lighter.join("; ") || `${STYLES.length + 1} looks`);
     check("cloud panel: content laid out and usable", q("#cloud-panel .cloud-card").offsetHeight > 60 && !q("#cloud-panel").hasAttribute("inert"), q("#cloud-panel .cloud-card").offsetHeight);
     const cw = k => qa(".cloud-word").find(x => x.dataset.word.toLowerCase() === k);
     check("cloud panel: shows the words", !!cw("grace") && !!cw("faith") && !cw("the"), qa(".cloud-word").map(x => x.textContent).join(" "));

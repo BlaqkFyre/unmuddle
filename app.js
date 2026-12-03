@@ -317,6 +317,8 @@ const STYLES = [
   { id: "sunflower", name: "Sunflower Field", note: "golden petals, leaf green & warm soil", tone: "light", sw: ["#fff3c4", "#f6b700", "#3f7d20"], bar: "#fff3c4" },
   { id: "olive", name: "Olive Grove", note: "sage olive, terracotta & cream", tone: "light", sw: ["#f4f4ec", "#56692a", "#9a4a26"], bar: "#eef1e2" },
   { id: "midnight", name: "Midnight Gold", note: "deep ink blue with gold", tone: "dark", sw: ["#13151d", "#1d2030", "#f2c14e"], bar: "#12141c" },
+  { id: "boardroom", name: "Boardroom Veneer", note: "mahogany panelling & green leather", tone: "dark", sw: ["#241512", "#4e2a2e", "#4fa97f"], bar: "#241512" },
+  { id: "techoffice", name: "Tech Office", note: "server-room black with mint", tone: "dark", sw: ["#0d1512", "#15211c", "#3ddc97"], bar: "#0d1512" },
 ];
 const styleOf = id => STYLES.find(s => s.id === id);
 function applyTheme() {
