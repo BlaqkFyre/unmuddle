@@ -24,8 +24,10 @@ All five phases are done.
 
 **Also done:** word cloud as a right-hand sidebar on PC (`S.prefs.cloudSide` "top"/"right", `cloudSide()`), board narrows to fit; cloud and board each scroll on their own (`overscroll-behavior: contain`), and the cloud keeps its scroll position through redraws. Clearing a cloud word puts Whole word back how it was. Words used only once are left out (`CLOUD_MIN` 2). In the sidebar, Options are pinned to the bottom and open upward; only the words area scrolls. On a PC the board view fills the screen exactly (`#app:has(.view-board)` flex column), so the page doesn't scroll.
 
+**Also done:** drag notes on the phone board by their ⠿ grip (`setupPhoneDrag()`), with the others sliding aside live. On drop, `moveInReadingOrder()` keeps the PC board in the same order with the least change: the note joins the row of the note it now precedes, the rest of that row slides right, and if needed the rows below drop by whole 120px bands (so their order holds). Undo is offered. Stress-tested on 15,000 random moves. Narrow phone notes: size buttons get their own full-width line, and "+ tag" stays on one line.
+
 ## To do
-- **Drag notes on the phone board** to reorder them, mapped back to PC positions so both views keep the same order.
+- (nothing open)
 
 ## Ideas for later
 - Rename or merge a tag across a whole project.

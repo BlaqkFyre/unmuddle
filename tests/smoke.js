@@ -97,6 +97,31 @@ window.unmuddleSmoke = async function () {
     q('[data-act="set-style"][data-style=""]').click(); await wait(10);
     check("styles: Plain goes back to Auto/Light/Dark", !document.documentElement.dataset.theme.match(/bubblegum|periscope|arcticspring|sunflower|olive|midnight/) && !!q('[data-act="mode"]'));
 
+    // ---------- Phone drag: moving a note in reading order keeps the PC board in the same order ----------
+    {
+      const ids = list => list.map(c => c.id).join(",");
+      let bad = [], seed = 7;
+      const rnd = n => { seed = (seed * 16807) % 2147483647; return seed % n; };
+      for (let t = 0; t < 300; t++) {
+        // a tidy-ish PC board: rows of mixed sizes, plus some notes placed anywhere
+        const n = 3 + rnd(9), cards = [];
+        for (let i = 0; i < n; i++) cards.push({ id: "m" + i, size: ["S", "M", "L", "XL"][rnd(4)], w: null, h: rnd(3) ? null : 96 + 24 * rnd(15),
+          x: 48 + 24 * rnd(50), y: 48 + 24 * rnd(40), tags: [], text: "" });
+        const mp = { cards }, order = readingOrder(mp), c = order[rnd(n)], rest = order.filter(x => x !== c);
+        const at = rnd(rest.length + 1), want = [...rest.slice(0, at), c, ...rest.slice(at)];
+        const untouched = cards.filter(x => x !== c && band(x) < Math.min(band(c), rest[at] ? band(rest[at]) : Infinity)).map(x => [x.id, x.x, x.y]);
+        moveInReadingOrder(mp, c, rest[at] || null);
+        const got = readingOrder(mp);
+        if (ids(got) !== ids(want)) bad.push(`try ${t}: want ${ids(want)} got ${ids(got)}`);
+        if (!cards.every(x => x.x % 24 === 0 && x.y % 24 === 0)) bad.push(`try ${t}: off the grid`);
+        if (untouched.some(([id, x, y]) => { const k = cards.find(q2 => q2.id === id); return k.x !== x || k.y !== y; })) bad.push(`try ${t}: moved notes in rows above`);
+      }
+      check("phone drag: order on both views matches (300 random moves)", !bad.length, bad.slice(0, 3).join(" | ") || "300 moves");
+      const two = { cards: [{ id: "a", size: "S", x: 48, y: 48, tags: [] }, { id: "b", size: "S", x: 312, y: 48, tags: [] }, { id: "c", size: "XL", x: 48, y: 288, h: 400, tags: [] }] };
+      moveInReadingOrder(two, two.cards[2], two.cards[0]);
+      check("phone drag: note joins the row, the rest of the row slides right", two.cards[2].x === 48 && two.cards[2].y === 48 && two.cards[0].x === 48 + 600 + 24 && two.cards[1].x === 312 + 624, JSON.stringify(two.cards.map(c => [c.id, c.x, c.y])));
+    }
+
     // ---------- Project ----------
     await go("#/");
     const f = q('[data-form="new-project"]'); f.name.value = "__smoke__"; f.requestSubmit(); await wait(100);

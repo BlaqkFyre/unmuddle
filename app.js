@@ -429,7 +429,35 @@ function boardSize(p) {
   };
 }
 // Reading order for the phone layout: top to bottom in bands, then left to right.
-const readingOrder = p => [...p.cards].sort((a, b) => Math.floor(a.y / 120) - Math.floor(b.y / 120) || a.x - b.x);
+const BAND = 120;
+const band = c => Math.floor(c.y / BAND);
+const readingOrder = p => [...p.cards].sort((a, b) => band(a) - band(b) || a.x - b.x);
+// Phone drag: put note c just before note `before` in reading order (or last, if before is null),
+// changing the PC board as little as possible so both views keep the same order:
+//  - c joins `before`'s row (same top), and `before` plus the notes after it in that row slide right to make room;
+//  - if c is taller than the space below it, every row underneath moves down by whole bands (so their order holds).
+// Nothing else moves. Returns nothing; the caller saves.
+function moveInReadingOrder(p, c, before) {
+  const others = p.cards.filter(x => x !== c), w = cardW(c);
+  if (before) {
+    // Which notes slide is decided by reading order, not by x, so notes sharing an x keep their order.
+    const order = readingOrder({ cards: others }), at = order.indexOf(before), b = band(before), from = before.x;
+    const earlier = order.slice(0, at).filter(n => band(n) === b);
+    for (const n of order.slice(at)) if (band(n) === b) n.x += w + GAP;
+    const tie = earlier.filter(n => n.x >= from); // a note before it in the row at the same x: sit just right of it
+    c.x = tie.length ? Math.max(...tie.map(n => n.x)) + UNIT : from;
+    c.y = before.y;
+  } else {
+    const last = readingOrder({ cards: others }).pop();
+    if (last) { c.x = last.x + cardW(last) + GAP; c.y = last.y; } else { c.x = MARGIN; c.y = MARGIN; }
+  }
+  const bottom = c.y + (c.h || NOTE_H) + GAP; // roughly where c ends on the PC board
+  const hit = others.filter(n => band(n) > band(c) && n.y < bottom && n.x < c.x + w + GAP && c.x < n.x + cardW(n) + GAP);
+  if (hit.length) {
+    const drop = Math.ceil((bottom - Math.min(...hit.map(n => n.y))) / BAND) * BAND;
+    for (const n of others) if (band(n) > band(c)) n.y += drop;
+  }
+}
 function boardHTML(p, placed) {
   if (isPhone()) {
     return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}${cloudToggleHTML()}</div>
@@ -460,7 +488,7 @@ function boardHTML(p, placed) {
 const cloudSide = () => !isPhone() && S.prefs.cloudSide === "right";
 const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""} ${!flow && c.h ? "fixed-h" : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;${c.h ? `height:${c.h}px;` : ""}z-index:${c.z}"`}>
   <header class="card-head">
-    <div class="head-row top-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}${delBtn(c)}</div>
+    <div class="head-row top-row"><span class="grip" aria-hidden="true" title="${flow ? "Drag to move this note" : "Drag the note to move it"}">⠿</span>${tagsHTML(c)}${delBtn(c)}</div>
     <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
   <div class="note-text">${esc(c.text)}</div>
@@ -829,7 +857,43 @@ function resizeNote(p, note, e) {
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
 }
 
-// Board: dragging notes (mouse and touch) and editing in place. On phones notes flow in columns and aren't dragged.
+// Phone board: drag a note by its ⠿ grip to a new place in the list. The other notes slide aside as you go;
+// on drop, moveInReadingOrder() updates the PC board so both views keep the same order (with Undo).
+function setupPhoneDrag(p, flow) {
+  flow.addEventListener("pointerdown", e => {
+    const grip = e.target.closest(".grip");
+    if (!grip || e.button !== 0) return;
+    e.preventDefault();
+    const note = grip.closest(".note"), pid = e.pointerId, c = getCard(p, note.dataset.card);
+    if (!c) return;
+    const startNext = note.nextElementSibling;
+    note.classList.add("dragging"); flow.classList.add("dragging-active");
+    const move = ev => {
+      if (ev.pointerId !== pid) return;
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".note");
+      if (over && over !== note && flow.contains(over)) {
+        const r = over.getBoundingClientRect(), after = ev.clientX > r.left + r.width / 2;
+        const ref = after ? over.nextElementSibling : over;
+        if (ref !== note && note.nextElementSibling !== ref) flow.insertBefore(note, ref);
+      }
+      if (ev.clientY < 70) window.scrollBy(0, -16); else if (ev.clientY > innerHeight - 60) window.scrollBy(0, 16);
+    };
+    const up = ev => {
+      if (ev.pointerId !== pid) return;
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+      note.classList.remove("dragging"); flow.classList.remove("dragging-active");
+      if (note.nextElementSibling === startNext) return; // dropped where it started
+      const next = note.nextElementSibling?.classList.contains("note") ? getCard(p, note.nextElementSibling.dataset.card) : null;
+      const undo = snapshot(p);
+      moveInReadingOrder(p, c, next);
+      c.updated = now(); touch(p); render();
+      toast("Note moved · the PC board matches", undo);
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+  });
+}
+
+// Board: dragging notes (mouse and touch) and editing in place. On phones notes flow in columns (see setupPhoneDrag).
 function setupBoard(p) {
   const inner = $(".board-inner"), flow = $("#board-flow");
   (inner || flow)?.addEventListener("dblclick", e => {
@@ -842,6 +906,7 @@ function setupBoard(p) {
     }
     editNote(p, n.dataset.card);
   });
+  if (flow) setupPhoneDrag(p, flow);
   if (!inner) return;
   const wrap = $("#board-wrap");
   if (ui.boardScroll && ui.boardScroll.id === p.id) { wrap.scrollLeft = ui.boardScroll.x; wrap.scrollTop = ui.boardScroll.y; }

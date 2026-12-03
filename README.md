@@ -13,6 +13,8 @@ Each project goes through three steps:
 **Tags:** every snippet has a header with its tags (click **+ tag**; suggestions come from tags already in the project), its colour and its board size, with the text underneath. Tags typed in the Mise composer go on every new snippet until you remove them. Click tags in the **Tags** bar to filter (**Any** or **All** when you pick more than one). Unmuddle's Pieces list has its own tag filter and **Add all tagged**. You can turn that filter off, and the app remembers.
 
 **Sizes:** S, M, L and XL are 20%, 30%, 40% and 50% of a 1200px-wide board. On a phone the board flows in columns with no sideways scrolling: XL takes the full width, M and L half, S a third.
+
+**Moving notes on a phone:** drag a note by its **⠿** grip to a new place; the others slide aside as you go. The PC board is updated to the same order with as little change as possible: the note joins the row of the note it now sits before, and the rest of that row slides right. Undo is offered.
 - **Drag a note's bottom-right corner** to resize it. It snaps to the board's 24px grid, and a badge shows the size as you drag. Dragging up or down fixes the height; double-click the corner to make it fit the text again.
 - **Resize all** sets every note (or, when you're filtering, only the notes you can see) to S, M, L or XL, or makes them fit their text. Undo is offered.
 - **Tidy** packs notes of mixed sizes neatly, like a brick wall, with even gaps. Draft pieces come first, in draft order.
