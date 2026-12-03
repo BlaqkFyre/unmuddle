@@ -21,7 +21,9 @@ Each project goes through three steps:
 **Colour styles:** **Style** in the top bar picks one of six looks, the same as the Bridging Terms app: Bubblegum, Periscope, ArcticSpring, Sunflower Field, Olive Grove and Midnight Gold. **Plain** goes back to Auto, Light or Dark. Your choice is remembered.
 
 **Word cloud:** the **☁ Word cloud** button on the Scatterboard slides open a cloud of the most-used words in your notes. Bigger means used more. Click a word to find it on the board, and click it again to clear.
-- On a PC, **Above / Side** in the cloud's header puts it above the board or in a sidebar on the right (the board narrows to fit). In the sidebar, the cloud and the board scroll separately: scrolling one never moves the other. Your choice is remembered. Phones always show it above.
+- Only words used **more than once** are shown.
+- On a PC, **Above / Side** in the cloud's header puts it above the board or in a sidebar on the right (the board narrows to fit). In the sidebar, **Options** sit at the bottom and open upward, fully readable; the words above them scroll on their own, separately from the board. Your choice is remembered. Phones always show it above.
+- On a PC the Scatterboard fills the screen below the toolbar, so the page itself doesn't scroll: only the board (and the cloud) do.
 - Every note is in the cloud by default. The **☁** button on a note leaves it out (or puts it back).
 - **Options › Tags in the cloud** turns a whole tag off. Its notes are left out even if their own ☁ is on, and the tag shows struck through on those notes.
 - **Options › Ignore words** hides words you don't want (e.g. a name that swamps everything). Common filler words, older Bible English (thee, unto, hath…) and numbers are always skipped, and so are Greek and Hebrew function words (καί, ὁ, ἐν, אֵת, אֲשֶׁר, כִּי…).

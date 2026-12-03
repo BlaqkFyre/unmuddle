@@ -47,7 +47,7 @@ window.unmuddleSmoke = async function () {
       { id: "w3", text: "Unto thee O Lord, hath the Lord's mercy come? Faith-filled hope.", tags: ["Psalms"] },
       { id: "w4", text: "Grace grace grace grace grace", cloud: false },
     ], cloudIgnore: ["rich"] });
-    const wc = cloudWords(wp), W = k => wc.words.find(w => w.key === k);
+    const wc = cloudWords(wp, 1), W = k => wc.words.find(w => w.key === k); // min 1: count every word here
     check("cloud: counts words across notes", W("grace")?.n === 5 && W("grace").notes === 2, JSON.stringify(W("grace")));
     check("cloud: capitals merge, common spelling shown", W("grace").word === "grace" && W("god")?.word === "God" && W("god").n === 3, JSON.stringify(W("god")));
     check("cloud: possessive counts as the word", W("lord")?.n === 2 && !W("lord's") && !W("god's"));
@@ -57,13 +57,15 @@ window.unmuddleSmoke = async function () {
     check("cloud: ignore list", !W("rich") && !!W("thank"));
     check("cloud: note turned off is left out", wc.notes === 3);
     wp.cloudOffTags = ["psalms"];
-    check("cloud: tag turned off leaves its notes out", cloudWords(wp).notes === 2 && !cloudWords(wp).words.some(w => w.key === "lord") && cloudReason(wp, wp.cards[2]) === "Psalms");
+    check("cloud: tag turned off leaves its notes out", cloudWords(wp, 1).notes === 2 && !cloudWords(wp, 1).words.some(w => w.key === "lord") && cloudReason(wp, wp.cards[2]) === "Psalms");
     check("cloud: most used first", wc.words[0].key === "grace");
+    const wd = cloudWords(wp); // the default: words used only once are left out
+    check("cloud: words used only once are left out", !wd.words.some(w => w.n < 2) && !!wd.words.find(w => w.key === "grace") && !wd.words.find(w => w.key === "thank") && !wd.words.find(w => w.key === "faith-filled"), wd.words.map(w => `${w.word} ${w.n}`).join(", "));
     // Greek and Hebrew: accents/vowel points kept and merged, their own function words skipped.
     const gh = cloudWords(cleanProject({ id: "gh", name: "gh", cards: [
       { id: "g1", text: "ἀγάπη καὶ ὁ θεὸς ἀγάπη ἐστίν. αγαπη!" },
       { id: "h1", text: "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ׃" },
-    ] })), GH = k => gh.words.find(w => w.key === foldWord(k));
+    ] }), 1), GH = k => gh.words.find(w => w.key === foldWord(k));
     check("cloud: Greek words counted, accents merged", GH("ἀγάπη")?.n === 3 && GH("ἀγάπη").word === "ἀγάπη" && !!GH("θεὸς"), JSON.stringify(GH("ἀγάπη")));
     check("cloud: Greek function words skipped", !GH("καὶ") && !GH("ὁ") && !GH("ἐστίν"));
     check("cloud: Hebrew words kept whole (vowel points don't split them)", !!GH("בְּרֵאשִׁית") && !!GH("אֱלֹהִים") && GH("אֱלֹהִים").word === "אֱלֹהִים" && !gh.words.some(w => [...w.key].length === 1));
@@ -271,6 +273,8 @@ window.unmuddleSmoke = async function () {
     check("resize all: clicking elsewhere closes menu", q("#resize-menu").hidden);
 
     // Word cloud panel: opens and closes (remembered), click a word to find it, updates when notes change.
+    // The cloud only shows words used more than once, so repeat a few in the test notes.
+    a.text += " alpha"; b.text += " beta"; g.text += " faith gamma"; touch(p); render(); await wait();
     if (S.prefs.cloudOpen) q('[data-act="cloud-toggle"]').click();
     check("cloud panel: closed by default", !q("#cloud-panel").classList.contains("open") && q("#cloud-panel").hasAttribute("inert"));
     q('[data-act="cloud-toggle"]').click(); await wait(350);
@@ -303,15 +307,30 @@ window.unmuddleSmoke = async function () {
     check("cloud side: sidebar to the right of the board, remembered", area.lastElementChild === side && side.classList.contains("side") && JSON.parse(localStorage["unmuddle-v1"]).prefs.cloudSide === "right");
     check("cloud side: board narrows to make room", Math.abs(bw.offsetWidth + side.offsetWidth - area.clientWidth) <= 2 && side.offsetWidth === 360, `board ${bw.offsetWidth} + cloud ${side.offsetWidth} vs ${area.clientWidth}`);
     check("cloud side: same height as the board", Math.abs(side.offsetHeight - bw.offsetHeight) <= 1, `${side.offsetHeight} / ${bw.offsetHeight}`);
-    const tall = document.createElement("style"); tall.textContent = ".cloud-panel.side .cloud-card{min-height:3000px}"; document.head.append(tall); // test only: make the cloud long
+    // Options sit at the bottom of the sidebar; opening them grows them upward, fully readable, and the words area shrinks.
+    if (q(".cloud-options").open) { q(".cloud-options summary").click(); await wait(); }
+    const rect = el => el.getBoundingClientRect(), panelR = () => rect(q("#cloud-panel")), optR = () => rect(q("#cloud-panel .cloud-options"));
+    const words0 = q("#cloud-panel .cloud").clientHeight, optTop0 = optR().top;
+    window.scrollTo(0, 0); await wait();
+    check("board fills the screen exactly (the page doesn't scroll)", Math.abs(rect(q(".board-area")).bottom - innerHeight) <= 1 && document.documentElement.scrollHeight <= innerHeight + 1, `board bottom ${Math.round(rect(q(".board-area")).bottom)}, screen ${innerHeight}, page ${document.documentElement.scrollHeight}`);
+    check("cloud side: Options pinned to the bottom", Math.abs(optR().bottom - panelR().bottom) <= 1, `options bottom ${Math.round(optR().bottom)}, sidebar bottom ${Math.round(panelR().bottom)}`);
+    q(".cloud-options summary").click(); await wait();
+    const op = q("#cloud-panel .cloud-options"), inner = q("#cloud-panel .cloud-inner");
+    check("cloud side: Options open upward, still at the bottom", optR().top < optTop0 - 40 && Math.abs(optR().bottom - panelR().bottom) <= 1, `top ${Math.round(optTop0)} → ${Math.round(optR().top)}`);
+    check("cloud side: open Options readable without scrolling", op.scrollHeight <= op.clientHeight + 1 && inner.scrollHeight <= inner.clientHeight + 1 && optR().top >= panelR().top, `options ${op.scrollHeight}/${op.clientHeight}, sidebar ${inner.scrollHeight}/${inner.clientHeight}`);
+    check("cloud side: words area shrinks to make room", q("#cloud-panel .cloud").clientHeight < words0, `${words0} → ${q("#cloud-panel .cloud").clientHeight}`);
+    q(".cloud-options summary").click(); await wait();
+
+    const tall = document.createElement("style"); tall.textContent = ".cloud-panel.side .cloud::after{content:'';flex-basis:100%;height:3000px}"; document.head.append(tall); // test only: lots of words
     await wait();
-    const ci = () => q("#cloud-panel .cloud-inner"), pageY0 = scrollY;
+    const ci = () => q("#cloud-panel .cloud"), pageY0 = scrollY; // in the sidebar only the words area scrolls
     bw.scrollTop = 120; ci().scrollTop = 0; await wait();
     ci().scrollTop = 400; await wait();
     check("cloud side: scrolling the cloud doesn't move the board or page", bw.scrollTop === 120 && ci().scrollTop === 400 && scrollY === pageY0, `board ${bw.scrollTop}, cloud ${ci().scrollTop}, page ${scrollY}`);
     bw.scrollTop = 300; await wait();
     check("cloud side: scrolling the board doesn't move the cloud", ci().scrollTop === 400 && bw.scrollTop === 300);
     check("cloud side: scroll doesn't spill over at the ends", getComputedStyle(ci()).overscrollBehaviorY === "contain" && getComputedStyle(bw).overscrollBehaviorY === "contain");
+    check("cloud side: header and Options stay put while words scroll", Math.abs(optR().bottom - panelR().bottom) <= 1 && rect(q("#cloud-panel .cloud-head")).top >= panelR().top - 1 && q("#cloud-panel .cloud-inner").scrollTop === 0);
     cw("faith").click(); await wait();
     check("cloud side: clicking a word keeps the cloud's scroll", ci().scrollTop === 400 && q("#sift").value === "faith", `cloud ${ci().scrollTop}`);
     cw("faith").click(); await wait();
@@ -472,8 +491,8 @@ window.unmuddleSmoke = async function () {
 
     // ---------- Word cloud: selected word, Hide from cloud, Greek/Hebrew meanings ----------
     const gp = cleanProject({ id: "smoke-gh", name: "__smoke__", cards: [
-      { id: "sg1", text: "ἀγάπη ἀγάπη ἀγάπη θεοῦ χάριτι faith faith", x: 48, y: 48 },
-      { id: "sg2", text: "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֱלֹהִים faith", x: 432, y: 48 },
+      { id: "sg1", text: "ἀγάπη ἀγάπη ἀγάπη θεοῦ θεοῦ χάριτι χάριτι faith faith", x: 48, y: 48 },
+      { id: "sg2", text: "בְּרֵאשִׁית בְּרֵאשִׁית בָּרָא אֱלֹהִים אֱלֹהִים faith", x: 432, y: 48 },
     ] });
     S.projects.push(gp);
     const cloudWas = S.prefs.cloudOpen; S.prefs.cloudOpen = true;

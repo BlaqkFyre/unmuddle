@@ -138,6 +138,7 @@ const CLOUD_STOP_GR = new Set(`ο η το οι αι τα του τησ των τ
 const CLOUD_STOP_HE = new Set(`את ו ה ב ל מ כ ש על אל מן מ כי אשר לא גם כל כל הוא היא הם המה הן אני אנכי אתה את אתם אנחנו זה זאת אלה
 אם או עד עם יש אין לו לי לך לה להם לכם בו בה בם כן הנה ויאמר ויהי ואת וכל ולא כאשר על-כן אך רק אז עתה פן למען`.split(/\s+/));
 const CLOUD_MAX = 60;
+const CLOUD_MIN = 2; // a word has to be used at least this many times to show in the cloud
 // A word's key for counting and matching: no accents or vowel points, lower case, Greek final ς as σ.
 const foldWord = w => w.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
 const isGreek = w => /\p{Script=Greek}/u.test(w);
@@ -181,7 +182,7 @@ const inCloud = (p, c) => cloudReason(p, c) === "on";
 // Count words across the notes in the cloud. Numbers are skipped (so verse numbers never show),
 // "God's" counts as "God", capitals and accents/vowel points don't split a word, and the spelling shown is the most common one.
 // Greek and Hebrew words keep their accents and vowel points (letters + marks), and skip their own function words.
-function cloudWords(p) {
+function cloudWords(p, min = CLOUD_MIN) {
   const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore.map(foldWord)), m = new Map();
   for (const c of notes) {
     const seen = new Set();
@@ -197,7 +198,7 @@ function cloudWords(p) {
   }
   const words = [...m.values()].map(e => ({ key: e.key, n: e.n, notes: e.notes,
     word: [...e.forms].sort((a, b) => b[1] - a[1] || (a[0] === a[0].toLowerCase() ? -1 : 1))[0][0] }))
-    .sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, CLOUD_MAX);
+    .filter(w => w.n >= min).sort((a, b) => b.n - a.n || a.key.localeCompare(b.key)).slice(0, CLOUD_MAX);
   return { words, notes: notes.length };
 }
 
@@ -298,10 +299,9 @@ function render() {
   if (ui.pid !== r.p.id) { ui.pid = r.p.id; ui.sift = ""; ui.tags = []; ui.umTags = []; ui.composeTags = []; }
   const keys = new Set(projectTags(r.p).map(t => t.key)); // drop filters for tags that no longer exist
   ui.tags = ui.tags.filter(k => keys.has(k)); ui.umTags = ui.umTags.filter(k => keys.has(k));
-  const cloudTop = $("#cloud-panel .cloud-inner")?.scrollTop || 0; // the cloud keeps its own scroll through a redraw
+  const cloudPos = cloudScroll(); // the cloud keeps its own scroll through a redraw
   app.innerHTML = projectHTML(r.p, r.view);
-  const ci = $("#cloud-panel .cloud-inner");
-  if (ci) ci.scrollTop = cloudTop;
+  cloudScroll(cloudPos);
   document.title = `${r.p.name} · Unmuddle`;
   $$(".snip-text").forEach(grow);
   applyFilters();
@@ -513,9 +513,9 @@ function cloudHTML(p) {
   const place = phone ? "" : `<span class="seg cloud-place" role="group" aria-label="Where the word cloud sits">
       <button class="mini ${side ? "" : "on"}" data-act="cloud-place" data-place="top" aria-pressed="${!side}" title="Word cloud above the board">Above</button><button class="mini ${side ? "on" : ""}" data-act="cloud-place" data-place="right" aria-pressed="${side}" title="Word cloud in a sidebar on the right">Side</button></span>`;
   return `<section class="cloud-panel ${side ? "side" : ""} ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
-    <header class="cloud-head"><h2>Word cloud</h2>${place}<span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
+    <header class="cloud-head"><h2>Word cloud</h2>${place}<span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} used more than once, from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
     ${selBar}
-    <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words to show. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
+    <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words used more than once yet. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
     <details class="cloud-options" ${ui.cloudOpts ? "open" : ""}><summary>Options</summary>
       <div class="opt-row"><span class="opt-label">Tags in the cloud</span>
         ${tags.length ? tags.map(t => { const on = !p.cloudOffTags.includes(t.key); return `<button class="tag-chip filter ${on ? "on" : "struck"}" data-act="cloud-tag" data-tag="${esc(t.key)}" aria-pressed="${on}" title="${on ? "Click to leave this tag's notes out" : "Left out. Click to include"}">${esc(t.name)}</button>`; }).join("") : `<span class="muted small">No tags yet</span>`}</div>
@@ -534,14 +534,19 @@ function cloudBtn(c) {
     : `Left out because the tag “${why}” is off in the word cloud`;
   return `<button class="cloud-btn ${why === "on" ? "on" : why === "note" ? "off" : "off by-tag"}" data-act="cloud-note" data-id="${c.id}" aria-pressed="${why === "on"}" title="${esc(title)}" aria-label="${esc(title)}">☁</button>`;
 }
+// The cloud's own scroll positions (its words area, and the panel as a whole) — read them, or put them back.
+const CLOUD_SCROLLERS = ["#cloud-panel .cloud-inner", "#cloud-panel .cloud", "#cloud-panel .cloud-options"];
+function cloudScroll(pos) {
+  if (!pos) return CLOUD_SCROLLERS.map(sel => $(sel)?.scrollTop || 0);
+  CLOUD_SCROLLERS.forEach((sel, i) => { const el = $(sel); if (el) el.scrollTop = pos[i]; });
+}
 // Redraw the cloud, keeping where its own scroll was (it scrolls separately from the board).
 function refreshCloud(p) {
   const panel = $("#cloud-panel");
   if (!panel) return;
-  const top = $(".cloud-inner", panel)?.scrollTop || 0;
+  const pos = cloudScroll();
   panel.outerHTML = cloudHTML(p);
-  const inner = $("#cloud-panel .cloud-inner");
-  if (inner) inner.scrollTop = top;
+  cloudScroll(pos);
 }
 
 // --- Unmuddle ---

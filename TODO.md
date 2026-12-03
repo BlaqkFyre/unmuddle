@@ -22,7 +22,7 @@ All five phases are done.
 
 **Also done:** word cloud for Greek and Hebrew. Words keep accents and vowel points; accent-insensitive counting (`foldWord`) and Sift; Greek and Hebrew function words skipped; English meaning on hover and in a selected-word bar, from STEPBible data (`data/greek.js`, `data/hebrew.js`, built by `tools/build_lexicon.py`, loaded only when needed). The selected-word bar has **Hide from cloud** (with Undo). Greek/Hebrew letters only, no English-letter transliterations (decided Dec 2026). Where several Hebrew words share the same consonants, the most frequent meaning is shown.
 
-**Also done:** word cloud as a right-hand sidebar on PC (`S.prefs.cloudSide` "top"/"right", `cloudSide()`), board narrows to fit; cloud and board each scroll on their own (`overscroll-behavior: contain`), and the cloud keeps its scroll position through redraws. Clearing a cloud word puts Whole word back how it was.
+**Also done:** word cloud as a right-hand sidebar on PC (`S.prefs.cloudSide` "top"/"right", `cloudSide()`), board narrows to fit; cloud and board each scroll on their own (`overscroll-behavior: contain`), and the cloud keeps its scroll position through redraws. Clearing a cloud word puts Whole word back how it was. Words used only once are left out (`CLOUD_MIN` 2). In the sidebar, Options are pinned to the bottom and open upward; only the words area scrolls. On a PC the board view fills the screen exactly (`#app:has(.view-board)` flex column), so the page doesn't scroll.
 
 ## To do
 - **Drag notes on the phone board** to reorder them, mapped back to PC positions so both views keep the same order.

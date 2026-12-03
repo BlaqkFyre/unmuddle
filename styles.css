@@ -169,6 +169,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 .zoom { display: inline-flex; align-items: center; gap: .3rem; }
 .zoom span { min-width: 3em; text-align: center; }
 .board-wrap { height: calc(100vh - 180px); height: calc(100dvh - 180px); min-height: 320px; overflow: auto; overscroll-behavior: contain; background: var(--board); border-top: 1px solid var(--line); }
+/* On a PC the Scatterboard fills exactly the screen below the toolbar: the page itself never scrolls,
+   only the board and the word cloud do (each on its own). */
+@media (min-width: 701px) {
+  #app:has(.view-board) { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+  #app:has(.view-board) > .top, #app:has(.view-board) > .tabs { flex: none; width: 100%; }
+  main.view-board { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; }
+  main.view-board > .toolbar, main.view-board > .board-tags, main.view-board > .cloud-panel { flex: none; width: 100%; }
+  main.view-board > .board-area { flex: 1; height: auto; min-height: 320px; }
+}
 /* Board and (optional) word cloud sidebar side by side, same height, each scrolling on its own. */
 .board-area { display: flex; align-items: stretch; height: calc(100vh - 180px); height: calc(100dvh - 180px); min-height: 320px; border-top: 1px solid var(--line); }
 .board-area .board-wrap { flex: 1; min-width: 0; height: auto; min-height: 0; border-top: 0; }
@@ -216,10 +225,14 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 /* Word cloud as a right-hand sidebar: slides open, the board narrows, and it scrolls by itself. */
 .cloud-panel.side { display: block; flex: none; width: 0; max-width: none; margin: 0; padding: 0; overflow: hidden; border-left: 0 solid var(--line); transition: width .28s ease; }
 .cloud-panel.side.open { width: 360px; border-left-width: 1px; margin: 0; }
-.cloud-panel.side .cloud-inner { width: 360px; height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--raised); }
-.cloud-panel.side .cloud-card { border: 0; border-radius: 0; padding: 0 16px 16px; min-height: 100%; }
-.cloud-panel.side .cloud-head { position: sticky; top: 0; z-index: 2; padding: 16px 0 10px; background: var(--raised); box-shadow: 0 1px 0 var(--line); }
-.cloud-panel.side .cloud { max-height: none; overflow: visible; }
+/* Sidebar layout, top to bottom: header, selected word, the words (the only part that scrolls), Options pinned
+   to the bottom. Opening Options grows it upward and the words area shrinks, so nothing needs scrolling to read. */
+.cloud-panel.side .cloud-inner { width: 360px; height: 100%; overflow: hidden; background: var(--raised); }
+.cloud-panel.side .cloud-card { display: flex; flex-direction: column; height: 100%; border: 0; border-radius: 0; padding: 0 16px; }
+.cloud-panel.side .cloud-head { flex: none; padding: 16px 0 10px; border-bottom: 1px solid var(--line); }
+.cloud-panel.side .cloud-selected { flex: none; }
+.cloud-panel.side .cloud { flex: 1; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; align-content: flex-start; padding: 16px 0; }
+.cloud-panel.side .cloud-options { flex: none; padding: 12px 0 16px; max-height: 70%; overflow-y: auto; overscroll-behavior: contain; }
 
 /* The selected word: count, English meaning, Hide from cloud */
 .cloud-selected { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--accent-soft); }
