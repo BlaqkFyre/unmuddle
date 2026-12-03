@@ -20,6 +20,8 @@ All five phases are done.
 
 **Also done:** six colour styles matching Bridging Terms (Bubblegum, Periscope, ArcticSpring, Sunflower Field, Olive Grove, Midnight Gold), picked from "Style" in the top bar (`S.prefs.style`; `data-theme` = style, `data-tone` = light/dark). The word cloud panel and button use `--raised`, a surface a little lighter than the page.
 
+**Also done:** word cloud for Greek and Hebrew. Words keep accents and vowel points; accent-insensitive counting (`foldWord`) and Sift; Greek and Hebrew function words skipped; English meaning on hover and in a selected-word bar, from STEPBible data (`data/greek.js`, `data/hebrew.js`, built by `tools/build_lexicon.py`, loaded only when needed). The selected-word bar has **Hide from cloud** (with Undo). Greek/Hebrew letters only, no English-letter transliterations (decided Dec 2026). Where several Hebrew words share the same consonants, the most frequent meaning is shown.
+
 ## To do
 - **Drag notes on the phone board** to reorder them, mapped back to PC positions so both views keep the same order.
 

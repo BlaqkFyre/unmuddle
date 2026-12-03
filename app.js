@@ -129,7 +129,48 @@ such than that that's the their theirs them themselves then there there's these 
 thus to too under until up upon us very was wasn't we we'd we'll we're we've were weren't what what's when when's where where's whether which
 while who who's whom whose why why's will with within without won't would wouldn't yet you you'd you'll you're you've your yours yourself
 yourselves thee thou thy thine ye unto hath doth saith shalt wilt art hast didst canst hither thither whence wherefore therefore yea nay lo`.split(/\s+/));
+// Greek and Hebrew function words (articles, "and", prepositions, pronouns, "to be"…), written without accents or vowel points.
+const CLOUD_STOP_GR = new Set(`ο η το οι αι τα του τησ των τω τη τοισ ταισ τον την τουσ τασ και δε τε γαρ ουν αλλα αλλ μεν ει εαν ινα οτι ωσ ωστε καθωσ
+εν εισ εκ εξ απο δια δι επι επ εφ κατα κατ καθ μετα μετ μεθ παρα παρ περι προσ υπο υπ υφ υπερ συν αντι προ ου ουκ ουχ μη μηδε ουδε ουτε μητε
+αυτοσ αυτου αυτω αυτον αυτη αυτησ αυτην αυτο αυτοι αυτων αυτοισ αυτουσ αυται αυτα εγω μου εμου μοι εμοι με εμε ημεισ ημων ημιν ημασ συ σου σοι σε
+υμεισ υμων υμιν υμασ οσ ησ ω ην ον ων οισ αισ ουσ ασ α τισ τι τινοσ τινι τινα ουτοσ αυτη τουτο τουτου τουτω τουτον ταυτα τουτων εκεινοσ εκεινου
+ειμι ει εστιν εστι εσμεν εστε εισιν ην ησαν ειναι εσται εσομαι ων ουσα ον αν ιδου γε δη ετι ηδη νυν ουτωσ πωσ που ποτε οταν οτε εωσ`.split(/\s+/));
+const CLOUD_STOP_HE = new Set(`את ו ה ב ל מ כ ש על אל מן מ כי אשר לא גם כל כל הוא היא הם המה הן אני אנכי אתה את אתם אנחנו זה זאת אלה
+אם או עד עם יש אין לו לי לך לה להם לכם בו בה בם כן הנה ויאמר ויהי ואת וכל ולא כאשר על-כן אך רק אז עתה פן למען`.split(/\s+/));
 const CLOUD_MAX = 60;
+// A word's key for counting and matching: no accents or vowel points, lower case, Greek final ς as σ.
+const foldWord = w => w.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/ς/g, "σ");
+const isGreek = w => /\p{Script=Greek}/u.test(w);
+const isHebrew = w => /\p{Script=Hebrew}/u.test(w);
+function isCloudStop(k) {
+  if (isGreek(k)) return CLOUD_STOP_GR.has(k);
+  if (isHebrew(k)) return [...k].length < 2 || CLOUD_STOP_HE.has(k);
+  return [...k].length < 3 || CLOUD_STOP.has(k) || CLOUD_STOP.has(k.replace(/’/g, "'"));
+}
+// ---------- English meanings for Greek and Hebrew words ----------
+// From STEPBible.org data (Tyndale House, CC BY 4.0), built into data/greek.js and data/hebrew.js by
+// tools/build_lexicon.py. Each maps a word form (folded like foldWord) to [dictionary form, transliteration, gloss].
+// A list is only loaded the first time the cloud shows a word in that script.
+const LEX = { greek: null, hebrew: null, loading: {} };
+function loadLexicon(lang) {
+  if (LEX[lang] || LEX.loading[lang]) return;
+  LEX.loading[lang] = true;
+  const s = document.createElement("script");
+  s.src = `data/${lang}.js?v=2`;
+  s.onload = () => { LEX[lang] = window["UNMUDDLE_" + lang.toUpperCase()] || null; const p = route().p; if (p && LEX[lang]) refreshCloud(p); };
+  s.onerror = () => { LEX.loading[lang] = false; };
+  document.head.append(s);
+}
+function glossFor(word) {
+  const lang = isGreek(word) ? "greek" : isHebrew(word) ? "hebrew" : null;
+  if (!lang) return null;
+  if (!LEX[lang]) { loadLexicon(lang); return null; }
+  const i = LEX[lang].f[foldWord(word).replace(/[^\p{L}]/gu, "")];
+  return i == null ? null : LEX[lang].l[i];
+}
+// e.g. “love” (ἀγάπη, agapē)
+const glossText = g => `“${g[2]}”${g[0] ? ` (${g[0]}${g[1] ? ", " + g[1] : ""})` : ""}`;
+
 // Why a note is or isn't in the cloud: "on", "note" (turned off on the note) or the name of a tag that's turned off.
 function cloudReason(p, c) {
   const offTag = c.tags.find(t => p.cloudOffTags.includes(t.toLowerCase()));
@@ -138,15 +179,16 @@ function cloudReason(p, c) {
 }
 const inCloud = (p, c) => cloudReason(p, c) === "on";
 // Count words across the notes in the cloud. Numbers are skipped (so verse numbers never show),
-// "God's" counts as "God", capitals don't split a word, and the spelling shown is the most common one.
+// "God's" counts as "God", capitals and accents/vowel points don't split a word, and the spelling shown is the most common one.
+// Greek and Hebrew words keep their accents and vowel points (letters + marks), and skip their own function words.
 function cloudWords(p) {
-  const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore), m = new Map();
+  const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore.map(foldWord)), m = new Map();
   for (const c of notes) {
     const seen = new Set();
-    for (let w of c.text.match(/\p{L}+(?:['’-]\p{L}+)*/gu) || []) {
-      w = w.replace(/['’]s$/iu, "");
-      const k = w.toLowerCase();
-      if ([...k].length < 3 || CLOUD_STOP.has(k) || CLOUD_STOP.has(k.replace(/’/g, "'")) || ignore.has(k)) continue;
+    for (let w of c.text.match(/[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu) || []) {
+      w = w.replace(/['’]s$/iu, "").normalize("NFC");
+      const k = foldWord(w);
+      if (!k || isCloudStop(k) || ignore.has(k)) continue;
       let e = m.get(k);
       if (!e) m.set(k, e = { key: k, n: 0, notes: 0, forms: new Map() });
       e.n++; e.forms.set(w, (e.forms.get(w) || 0) + 1);
@@ -437,18 +479,31 @@ function cloudHTML(p) {
   // Phones get the top 30 words at a smaller scale, so the whole cloud fits without scrolling inside it.
   const phone = isPhone(), all = cloudWords(p), notes = all.notes, words = phone ? all.words.slice(0, 30) : all.words;
   const hi = words[0]?.n || 1, lo = words[words.length - 1]?.n || 1, range = phone ? 1.05 : 1.45;
-  const active = ui.wholeWord ? ui.sift.trim().toLowerCase() : "";
+  const active = ui.wholeWord && ui.sift.trim() ? foldWord(ui.sift.trim()) : "";
+  const times = w => `${w.n === 1 ? "once" : w.n + " times"} in ${plural(w.notes, "note")}`;
   // Biggest words in the middle, smaller ones spreading out to both sides.
   const ordered = [];
   words.forEach((w, i) => (i % 2 ? ordered.push(w) : ordered.unshift(w)));
   const cloud = ordered.map(w => {
     const t = hi === lo ? 1 : Math.sqrt((w.n - lo) / (hi - lo)); // 0 (least used) … 1 (most used)
-    const tier = t > .66 ? 3 : t > .33 ? 2 : 1;
-    return `<button class="cloud-word w${tier} ${w.key === active ? "on" : ""}" style="font-size:${(.85 + t * range).toFixed(2)}rem" data-act="cloud-word" data-word="${esc(w.word)}" title="${esc(w.word)}: ${w.n === 1 ? "once" : w.n + " times"} in ${plural(w.notes, "note")}. Click to find it.">${esc(w.word)}</button>`;
+    const tier = t > .66 ? 3 : t > .33 ? 2 : 1, g = glossFor(w.word);
+    const tip = g ? `${w.word} — ${glossText(g)}. ${times(w)}.` : `${w.word}: ${times(w)}. Click to find it.`;
+    return `<button class="cloud-word w${tier} ${w.key === active ? "on" : ""} ${g ? "has-gloss" : ""}" style="font-size:${(.85 + t * range).toFixed(2)}rem" data-act="cloud-word" data-word="${esc(w.word)}" title="${esc(tip)}"${isHebrew(w.word) ? ' dir="rtl" lang="he"' : isGreek(w.word) ? ' lang="grc"' : ""}>${esc(w.word)}</button>`;
   }).join("");
+  // The selected word: how often it's used, its English meaning (Greek/Hebrew), and a way to hide it.
+  const sel = active && all.words.find(w => w.key === active), sg = sel && glossFor(sel.word);
+  const selBar = sel ? `<div class="cloud-selected" role="status">
+      <span class="sel-word"${isHebrew(sel.word) ? ' dir="rtl" lang="he"' : ""}>${esc(sel.word)}</span>
+      ${sg ? `<span class="sel-gloss">${esc(glossText(sg))}</span>` : ""}
+      <span class="muted small">${times(sel)}</span>
+      <span class="spacer"></span>
+      <button class="mini" data-act="cloud-hide-word" data-word="${esc(sel.key)}" data-label="${esc(sel.word)}" title="Leave this word out of the cloud (undo any time in Options › Ignore words)">Hide from cloud</button>
+      <button class="mini" data-act="cloud-word" data-word="${esc(sel.word)}">Clear</button>
+    </div>` : "";
   const tags = projectTags(p), ign = p.cloudIgnore;
   return `<section class="cloud-panel ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
     <header class="cloud-head"><h2>Word cloud</h2><span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
+    ${selBar}
     <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words to show. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
     <details class="cloud-options" ${ui.cloudOpts ? "open" : ""}><summary>Options</summary>
       <div class="opt-row"><span class="opt-label">Tags in the cloud</span>
@@ -456,6 +511,7 @@ function cloudHTML(p) {
       <div class="opt-row"><span class="opt-label">Ignore words</span>
         ${ign.map(w => `<span class="tag-chip">${esc(w)}<button class="tag-x" data-act="cloud-unignore" data-word="${esc(w)}" aria-label="Stop ignoring ${esc(w)}">×</button></span>`).join("")}
         <input class="tag-input" id="cloud-ignore" placeholder="+ word" maxlength="40" aria-label="Add a word for the cloud to ignore"></div>
+      <p class="credit">Hover over a Greek or Hebrew word (or select it) for its English meaning. Meanings from <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> data by Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
     </details>
   </div></div></section>`;
 }
@@ -517,16 +573,19 @@ function grow(el) { el.style.height = "auto"; el.style.height = el.scrollHeight 
 
 // ---------- Sift ----------
 // The search as a regular expression: ignores capitals; with "whole word" on, "grace" doesn't match "graceful".
+// Accents and vowel points are ignored, so "αγαπη" finds "ἀγάπης" and "cafe" finds "café".
+// The text is searched in decomposed form (letters and marks apart), which looks the same on screen.
 function siftRegex() {
   const q = ui.sift.trim();
   if (!q) return null;
-  const safe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  return new RegExp(ui.wholeWord ? `(?<![\\p{L}\\p{N}])${safe}(?![\\p{L}\\p{N}])` : safe, "giu");
+  const safe = [...foldWord(q)].map(ch => /\s/.test(ch) ? "\\s+" : ch === "σ" ? "[σς]\\p{M}*" : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\p{M}*").join("").replace(/(\\s\+)+/g, "\\s+");
+  return new RegExp(ui.wholeWord ? `(?<![\\p{L}\\p{N}\\p{M}])${safe}(?![\\p{L}\\p{N}\\p{M}])` : safe, "giu");
 }
-const countMatches = (text, re) => re ? (text.match(re) || []).length : 0;
+const countMatches = (text, re) => re ? (text.normalize("NFD").match(re) || []).length : 0;
 // Text with every match wrapped in <mark>, everything else escaped.
 function highlightHTML(text, re) {
   if (!re) return esc(text);
+  text = text.normalize("NFD");
   let out = "", last = 0;
   for (const m of text.matchAll(re)) {
     if (!m[0]) continue;
@@ -1010,7 +1069,7 @@ document.addEventListener("click", async e => {
       break;
     }
     case "cloud-word": { // find the word on the board; clicking the same word again clears the search
-      const w = b.dataset.word, same = ui.wholeWord && ui.sift.trim().toLowerCase() === w.toLowerCase();
+      const w = b.dataset.word, same = ui.wholeWord && foldWord(ui.sift.trim()) === foldWord(w);
       ui.sift = same ? "" : w; ui.wholeWord = true; ui.currentId = null;
       render();
       if (!same) siftJump(1);
@@ -1029,6 +1088,14 @@ document.addEventListener("click", async e => {
       const k = b.dataset.tag, off = p.cloudOffTags.includes(k);
       p.cloudOffTags = off ? p.cloudOffTags.filter(t => t !== k) : [...p.cloudOffTags, k];
       touch(p); render();
+      break;
+    }
+    case "cloud-hide-word": { // add the selected word to this project's ignore list
+      const k = b.dataset.word, label = b.dataset.label;
+      if (!p.cloudIgnore.includes(k)) p.cloudIgnore.push(k);
+      ui.sift = ""; ui.currentId = null;
+      touch(p); render();
+      toast(`“${label}” hidden from the cloud`, () => { p.cloudIgnore = p.cloudIgnore.filter(w => w !== k); touch(p); render(); });
       break;
     }
     case "cloud-unignore": p.cloudIgnore = p.cloudIgnore.filter(w => w !== b.dataset.word); touch(p); refreshCloud(p); $("#cloud-ignore")?.focus(); break;

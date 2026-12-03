@@ -59,6 +59,17 @@ window.unmuddleSmoke = async function () {
     wp.cloudOffTags = ["psalms"];
     check("cloud: tag turned off leaves its notes out", cloudWords(wp).notes === 2 && !cloudWords(wp).words.some(w => w.key === "lord") && cloudReason(wp, wp.cards[2]) === "Psalms");
     check("cloud: most used first", wc.words[0].key === "grace");
+    // Greek and Hebrew: accents/vowel points kept and merged, their own function words skipped.
+    const gh = cloudWords(cleanProject({ id: "gh", name: "gh", cards: [
+      { id: "g1", text: "ἀγάπη καὶ ὁ θεὸς ἀγάπη ἐστίν. αγαπη!" },
+      { id: "h1", text: "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ׃" },
+    ] })), GH = k => gh.words.find(w => w.key === foldWord(k));
+    check("cloud: Greek words counted, accents merged", GH("ἀγάπη")?.n === 3 && GH("ἀγάπη").word === "ἀγάπη" && !!GH("θεὸς"), JSON.stringify(GH("ἀγάπη")));
+    check("cloud: Greek function words skipped", !GH("καὶ") && !GH("ὁ") && !GH("ἐστίν"));
+    check("cloud: Hebrew words kept whole (vowel points don't split them)", !!GH("בְּרֵאשִׁית") && !!GH("אֱלֹהִים") && GH("אֱלֹהִים").word === "אֱלֹהִים" && !gh.words.some(w => [...w.key].length === 1));
+    check("cloud: Hebrew function words skipped", !GH("אֵת") && !GH("וְאֵת"));
+    check("cloud: English filler still skipped", !["you", "for", "the", "and"].some(w => cloudWords(cleanProject({ id: "e", name: "e", cards: [{ id: "e1", text: "You and the dog for you" }] })).words.some(x => x.key === w)));
+
     const tp = S.projects.find(x => x.name === "Test");
     if (tp) check("cloud: real verses (read only)", cloudWords(tp).words.length > 0, cloudWords(tp).words.slice(0, 8).map(w => `${w.word} ${w.n}`).join(", "));
 
@@ -433,6 +444,32 @@ window.unmuddleSmoke = async function () {
     const ne = q(".note-edit"); ne.setSelectionRange(ne.value.length, ne.value.length);
     paste(ne, " 9Lastly"); ne.dispatchEvent(new FocusEvent("blur")); await wait();
     check("number spacing on paste into a board note", p.cards.find(c => c.id === ns.id).text.endsWith(" 9 Lastly"));
+
+    // ---------- Word cloud: selected word, Hide from cloud, Greek/Hebrew meanings ----------
+    const gp = cleanProject({ id: "smoke-gh", name: "__smoke__", cards: [
+      { id: "sg1", text: "ἀγάπη ἀγάπη ἀγάπη θεοῦ χάριτι faith faith", x: 48, y: 48 },
+      { id: "sg2", text: "בְּרֵאשִׁית בָּרָא אֱלֹהִים אֱלֹהִים faith", x: 432, y: 48 },
+    ] });
+    S.projects.push(gp);
+    const cloudWas = S.prefs.cloudOpen; S.prefs.cloudOpen = true;
+    await go(`#/p/${gp.id}/board`);
+    for (let i = 0; i < 60 && !(LEX.greek && LEX.hebrew); i++) await wait(50); // the lists load on first use
+    await wait(60);
+    const gw = k => qa(".cloud-word").find(x => foldWord(x.dataset.word) === foldWord(k));
+    check("meanings: Greek and Hebrew lists load when needed", !!LEX.greek && !!LEX.hebrew);
+    check("meanings: hover shows English (Greek)", /“God” \(θεός, theos\)/.test(gw("θεοῦ")?.title) && /“love”/.test(gw("ἀγάπη")?.title) && gw("ἀγάπη").classList.contains("has-gloss"), gw("θεοῦ")?.title);
+    check("meanings: hover shows English (Hebrew, with prefix)", /“first: beginning”/.test(gw("בְּרֵאשִׁית")?.title) && /“God”/.test(gw("אֱלֹהִים")?.title) && gw("אֱלֹהִים").getAttribute("dir") === "rtl", gw("בְּרֵאשִׁית")?.title);
+    check("meanings: English words have none", !gw("faith").classList.contains("has-gloss"));
+    gw("ἀγάπη").click(); await wait();
+    check("selected word: bar shows word, meaning and count", /ἀγάπη/.test(q(".cloud-selected")?.textContent) && /“love”/.test(q(".cloud-selected .sel-gloss")?.textContent) && /3 times in 1 note/.test(q(".cloud-selected").textContent), q(".cloud-selected")?.textContent.replace(/\s+/g, " "));
+    type(q("#sift"), "αγαπη"); ui.wholeWord = true; render(); await wait();
+    check("sift ignores accents (αγαπη finds ἀγάπη)", qa(".note.match").length === 1 && qa(".note-text mark").length === 3);
+    gw("faith").click(); await wait();
+    q('[data-act="cloud-hide-word"]').click(); await wait();
+    check("Hide from cloud: word gone, search cleared", !gw("faith") && gp.cloudIgnore.includes("faith") && q("#sift").value === "" && !q(".cloud-selected"));
+    q("#toast-undo").click(); await wait();
+    check("Hide from cloud: Undo brings it back", !!gw("faith") && !gp.cloudIgnore.includes("faith"));
+    S.prefs.cloudOpen = cloudWas; ui.wholeWord = false; ui.sift = "";
 
     // ---------- Sift ----------
     if (window.unmuddleSmokeSift) await window.unmuddleSmokeSift({ p, a, b, g, q, qa, check, go, key, type, wait, visible });

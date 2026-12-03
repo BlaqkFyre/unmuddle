@@ -23,7 +23,9 @@ Each project goes through three steps:
 **Word cloud:** the **☁ Word cloud** button on the Scatterboard slides open a cloud of the most-used words in your notes. Bigger means used more. Click a word to find it on the board, and click it again to clear.
 - Every note is in the cloud by default. The **☁** button on a note leaves it out (or puts it back).
 - **Options › Tags in the cloud** turns a whole tag off. Its notes are left out even if their own ☁ is on, and the tag shows struck through on those notes.
-- **Options › Ignore words** hides words you don't want (e.g. a name that swamps everything). Common filler words, older Bible English (thee, unto, hath…) and numbers are always skipped.
+- **Options › Ignore words** hides words you don't want (e.g. a name that swamps everything). Common filler words, older Bible English (thee, unto, hath…) and numbers are always skipped, and so are Greek and Hebrew function words (καί, ὁ, ἐν, אֵת, אֲשֶׁר, כִּי…).
+- **Click a word** and a bar shows how often it's used, with **Hide from cloud** (adds it to Ignore words, with Undo) and **Clear**.
+- **Greek and Hebrew:** hover over a Greek or Hebrew word (dotted underline), or select it, to see its English meaning, dictionary form and transliteration, e.g. θεοῦ → “God” (θεός, theos), בְּרֵאשִׁית → “beginning” (רֵאשִׁית, reshit). Words as they appear in verses are recognised, including Hebrew words with prefixes. Accents and vowel points don't matter: Sift finds ἀγάπης if you type αγαπης.
 
 **Sift** (the search box) filters snippets in Mise and dims non-matching notes on the Scatterboard. It works together with the tag filter and ignores capitals.
 - Matching notes glow and the matched words are highlighted. In Mise, a matching snippet shows highlighted text: click it to edit.
@@ -51,3 +53,10 @@ No build step and no dependencies: open `index.html` in a browser, or host the f
 | `export.js` | Markdown parsing, Read view HTML, Markdown and Word (.docx) export (hand-built, no libraries) |
 | `styles.css` | Styles; Light and Dark modes via `data-theme` on `<html>` |
 | `sw.js`, `manifest.webmanifest`, `icon.svg` | Offline and home-screen support |
+| `data/greek.js`, `data/hebrew.js` | English meanings for Greek and Hebrew word forms (loaded only when the word cloud needs them) |
+| `tools/build_lexicon.py` | Rebuilds the two data files from the STEPBible data: `python -I tools/build_lexicon.py <folder with the TBESG, TBESH, TAGNT and TAHOT files>` |
+| `tests/smoke.js` | Smoke test of every main feature (see CLAUDE.md) |
+
+## Credits
+
+Greek and Hebrew meanings: [STEPBible.org](https://www.stepbible.org/) data by Tyndale House ([STEPBible-Data](https://github.com/STEPBible/STEPBible-Data): TBESG, TBESH, TAGNT, TAHOT), licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
