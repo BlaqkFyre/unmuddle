@@ -539,9 +539,26 @@ window.unmuddleSmoke = async function () {
     check("grouping: εἴτε and forms of αὐτός skipped", !gw("εἴτε") && !gw("αὐτός") && !gw("αὐτοῦ"));
     check("grouping: English God stays separate by default", /2 times in 1 note/.test(gw("God")?.title) && !gw("God").classList.contains("has-gloss"));
     gw("θεός").click(); await wait();
-    check("grouping: clicking finds every spelling", qa(".note-text mark").length === 4 && qa(".note.match").length === 2 && /θεοῦ ×2, θεός, θεόν/.test(q(".cloud-selected .sel-forms")?.textContent) && gw("θεός").classList.contains("on"), `${qa(".note-text mark").length} marks; ${q(".cloud-selected")?.textContent.replace(/\s+/g, " ")}`);
+    check("grouping: clicking finds every spelling", qa(".note-text mark:not(.alt)").length === 4 && qa(".note.match").length === 2 && /θεοῦ ×2, θεός, θεόν/.test(q(".cloud-selected .sel-forms")?.textContent) && gw("θεός").classList.contains("on"), `${qa(".note-text mark:not(.alt)").length} marks; ${q(".cloud-selected")?.textContent.replace(/\s+/g, " ")}`);
+    // Translation partners in the same note get an outline (not a fill), and don't count as matches.
+    const altIn = id => qa(`.note[data-card="${id}"] .note-text mark.alt`).map(x => x.textContent.normalize("NFC"));
+    check("partners: English 'God' outlined in the note that has θεός", altIn("sg3").join() === "God,God" && !altIn("sg1").length && /2 matches|4 matches/.test(q("#sift-nav").textContent) && /God/.test(q(".cloud-selected .sel-alt")?.textContent), `${altIn("sg3")} · ${q("#sift-nav").textContent}`);
+    check("partners: outline is a border, not a fill", getComputedStyle(q("mark.alt")).backgroundColor === "rgba(0, 0, 0, 0)" && /inset/.test(getComputedStyle(q("mark.alt")).boxShadow));
     gw("θεός").click(); await wait();
     check("grouping: click again clears", q("#sift").value === "" && !qa(".note-text mark").length && !ui.siftGroup);
+    gw("God").click(); await wait();
+    check("partners: selecting English 'God' outlines θεός forms in that note", altIn("sg3").join() === "θεός,θεόν" && !altIn("sg1").length && !altIn("sg2").length, `${altIn("sg3")} | ${altIn("sg1")} | ${altIn("sg2")}`);
+    gw("God").click(); await wait();
+
+    // Option: show only words used 3+ or 4+ times (default 2+), saved with the project.
+    if (!q(".cloud-options").open) { q(".cloud-options summary").click(); await wait(); }
+    check("cloud min: 2+ by default", gp.cloudMin === 2 && q('[data-act="cloud-min"][data-min="2"]').classList.contains("on") && !!gw("God") && !!gw("faith"));
+    q('[data-act="cloud-min"][data-min="3"]').click(); await wait();
+    check("cloud min: 3+ hides words used twice", !gw("God") && !gw("χάρις") && !!gw("faith") && !!gw("θεός") && /used 3 or more times/.test(q("#cloud-summary").textContent), qa(".cloud-word").map(x => x.dataset.word).join(" "));
+    q('[data-act="cloud-min"][data-min="4"]').click(); await wait();
+    check("cloud min: 4+ hides words used 2 or 3 times", !gw("faith") && !gw("ἀγάπη") && !!gw("θεός") && JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === gp.id).cloudMin === 4, qa(".cloud-word").map(x => x.dataset.word).join(" "));
+    q('[data-act="cloud-min"][data-min="2"]').click(); await wait();
+    check("cloud min: back to 2+", gp.cloudMin === 2 && !!gw("God") && /used more than once/.test(q("#cloud-summary").textContent));
 
     // Option: group by meaning across languages (saved with the project).
     if (!q(".cloud-options").open) { q(".cloud-options summary").click(); await wait(); }
@@ -565,6 +582,34 @@ window.unmuddleSmoke = async function () {
     q("#toast-undo").click(); await wait();
     check("Hide from cloud: Undo brings it back", !!gw("faith") && !gp.cloudIgnore.includes("faith"));
     S.prefs.cloudOpen = cloudWas; ui.wholeWord = false; ui.sift = "";
+
+    // ---------- Footnotes (copyright / source lines pasted from STEP Bible) ----------
+    const NET = "NET2full: Copyright notice at STEPBible.org/version.jsp?version=NET2full", SBL = "SBLG: Copyright notice at STEPBible.org/version.jsp?version=SBLG";
+    check("footnotes: recognised", isFootLine(NET) && isFootLine(SBL) && isFootLine("© 2005 Biblical Studies Press") && !isFootLine("He spoke of the copyright of the law.") && !isFootLine("4 I always thank my God"));
+    const fp = cleanProject({ id: "smoke-fn", name: "__smoke__" }); S.projects.push(fp);
+    await go(`#/p/${fp.id}/mise`);
+    const cbx = q("#mise-split"); if (!cbx.checked) cbx.click();
+    q("#mise-input").value = `4 I thank God for grace.\n${NET}\n\n5 For grace was given.\n\n${NET}\n${SBL}\n\n6 Grace and peace.`;
+    q('[data-act="mise-add"]').click(); await wait();
+    const fc = [...fp.cards].sort((x, y) => x.created - y.created);
+    check("footnotes: split keeps them with the snippet above", fc.length === 3 && fc[0].text.endsWith(NET) && fc[1].text.endsWith(SBL) && fc[1].text.includes(NET) && !fc[2].text.includes("Copyright"), fc.map(c => c.text.replace(/\n/g, " / ")).join(" || "));
+    const fw = cloudWords(fp, 1).words.map(w => w.key);
+    check("footnotes: left out of the word cloud", !fw.some(k => /copyright|notice|stepbible|version|net2full/.test(k)) && fw.includes("grace"), fw.join(" "));
+    await go(`#/p/${fp.id}/board`);
+    const foot1 = q(`.note[data-card="${fc[1].id}"] .note-foot`);
+    check("footnotes: shown small at the bottom of the note", foot1?.children.length === 2 && foot1 === q(`.note[data-card="${fc[1].id}"] .note-text`).lastElementChild && parseFloat(getComputedStyle(foot1).fontSize) < 12, foot1?.textContent);
+    type(q("#sift"), "notice"); await wait();
+    check("footnotes: not searched by Sift", !qa(".note.match").length);
+    type(q("#sift"), ""); await wait();
+    await go(`#/p/${fp.id}/unmuddle`);
+    q('[data-act="place-shown"]').click(); await wait();
+    const fmd = Exporter.toMarkdown(draftTitle(fp), draftItems(fp), draftSources(fp));
+    check("footnotes: Markdown has a Sources list, each once", fmd.split(NET).length === 2 && fmd.includes(`## Sources\n\n- ${NET}\n- ${SBL}`) && !/Copyright/.test(fmd.split("## Sources")[0]), fmd.replace(/\n/g, " / "));
+    q('[data-act="read-on"]').click(); await wait();
+    check("footnotes: Read view lists Sources at the end", qa(".read .src").length === 2 && qa(".read h2").pop()?.textContent === "Sources");
+    q('[data-act="read-off"]').click(); await wait();
+    const fdx = new TextDecoder().decode(new Uint8Array(await Exporter.toDocx(draftTitle(fp), draftItems(fp), draftSources(fp)).arrayBuffer()));
+    check("footnotes: Word file has the Sources list, each once", fdx.includes(">Sources<") && fdx.split("NET2full: Copyright").length === 2 && fdx.includes("SBLG: Copyright"));
 
     // ---------- Sift ----------
     if (window.unmuddleSmokeSift) await window.unmuddleSmokeSift({ p, a, b, g, q, qa, check, go, key, type, wait, visible });

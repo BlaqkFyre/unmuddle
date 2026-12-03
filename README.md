@@ -10,6 +10,8 @@ Each project goes through three steps:
 
 **Space after verse numbers:** when you paste or add text, a number stuck to the front of a word gets a space ("4I always" → "4 I always", "5For" → "5 For"). Units and endings that belong next to a number stay as they are (5km, 2ltr, 250ml, 3rd, 5pm, 1990s, 3D, 16a), and so do numbers after letters (MP3, H2O). A message says how many spaces were added, with **Undo**. Turn it off with the checkbox in the Mise composer, and the app remembers.
 
+**Footnotes:** copyright and source lines pasted with Bible text (e.g. *NET2full: Copyright notice at STEPBible.org/version.jsp?version=NET2full*, or lines starting "Copyright" or "©") stay with their snippet. They show small at the bottom of the note, are left out of the word cloud and Sift, stay with the snippet above when you split on blank lines, and are listed once each under **Sources** at the end of Read view and the Word, Markdown and copied text.
+
 **Tags:** every snippet has a header with its tags (click **+ tag**; suggestions come from tags already in the project), its colour and its board size, with the text underneath. Tags typed in the Mise composer go on every new snippet until you remove them. Click tags in the **Tags** bar to filter (**Any** or **All** when you pick more than one). Unmuddle's Pieces list has its own tag filter and **Add all tagged**. You can turn that filter off, and the app remembers.
 
 **Sizes:** S, M, L and XL are 20%, 30%, 40% and 50% of a 1200px-wide board. On a phone the board flows in columns with no sideways scrolling: XL takes the full width, M and L half, S a third.
@@ -23,7 +25,8 @@ Each project goes through three steps:
 **Colour styles:** **Style** in the top bar picks one of six looks, the same as the Bridging Terms app: Bubblegum, Periscope, ArcticSpring, Sunflower Field, Olive Grove and Midnight Gold. **Plain** goes back to Auto, Light or Dark. Your choice is remembered.
 
 **Word cloud:** the **☁ Word cloud** button on the Scatterboard slides open a cloud of the most-used words in your notes. Bigger means used more. Click a word to find it on the board, and click it again to clear.
-- Only words used **more than once** are shown.
+- Only words used **more than once** are shown. **Options › Show words used** can raise that to 3+ or 4+ times (saved per project).
+- When a word is selected, its **translation partner in the same note** is outlined in gold: select θεός and the English "God" next to it is outlined (and the other way round). Outlines don't count as matches.
 - On a PC, **Above / Side** in the cloud's header puts it above the board or in a sidebar on the right (the board narrows to fit). In the sidebar, **Options** sit at the bottom and open upward, fully readable; the words above them scroll on their own, separately from the board. Your choice is remembered. Phones always show it above.
 - On a PC the Scatterboard fills the screen below the toolbar, so the page itself doesn't scroll: only the board (and the cloud) do.
 - Every note is in the cloud by default. The **☁** button on a note leaves it out (or puts it back).

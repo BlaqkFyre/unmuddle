@@ -37,12 +37,14 @@ const Exporter = (() => {
 
   // The finished document as a list of blocks: title, then section headings and the pieces in draft order.
   // Headings written inside a piece sit one level below section headings.
-  function compile(title, items) {
+  // Footnotes (copyright / source lines) from the pieces come last, under "Sources", each once.
+  function compile(title, items, sources = []) {
     const doc = [{ t: "title", text: title }];
     for (const it of items) {
       if (it.kind === "heading") doc.push({ t: "h", level: 1, text: it.text });
       else for (const b of parseText(it.text)) doc.push(b.t === "h" ? { ...b, level: Math.min(b.level + 1, 3) } : b);
     }
+    if (sources.length) { doc.push({ t: "h", level: 1, text: "Sources" }); for (const s of sources) doc.push({ t: "src", text: s }); }
     return doc;
   }
 
@@ -61,6 +63,7 @@ const Exporter = (() => {
       if (b.t === "title") html += `<h1>${inlineHTML(b.text)}</h1>`;
       else if (b.t === "h") html += `<h${b.level + 1}>${inlineHTML(b.text)}</h${b.level + 1}>`;
       else if (tag) html += `<li>${inlineHTML(b.text)}</li>`;
+      else if (b.t === "src") html += `<p class="src">${esc(b.text)}</p>`;
       else html += `<p>${inlineHTML(b.text)}</p>`;
     }
     close();
@@ -68,15 +71,16 @@ const Exporter = (() => {
   }
 
   // ---------- Markdown ----------
-  function toMarkdown(title, items) {
+  function toMarkdown(title, items, sources = []) {
     const parts = [`# ${title}`];
     for (const it of items) parts.push(it.kind === "heading" ? `## ${it.text}` : it.text);
+    if (sources.length) parts.push("## Sources", sources.map(s => `- ${s}`).join("\n"));
     return parts.join("\n\n") + "\n";
   }
 
   // ---------- Plain text (clipboard) ----------
-  function toPlain(title, items) {
-    return [title, ...items.map(it => it.text)].join("\n\n") + "\n";
+  function toPlain(title, items, sources = []) {
+    return [title, ...items.map(it => it.text), ...(sources.length ? ["Sources", sources.join("\n")] : [])].join("\n\n") + "\n";
   }
 
   // ---------- Word (.docx) ----------
@@ -99,6 +103,7 @@ const Exporter = (() => {
       if (b.t === "h") return para("Heading" + b.level, runsXML(b.text));
       if (b.t === "li") return para("", `<w:r><w:t xml:space="preserve">•\t</w:t></w:r>` + runsXML(b.text), `<w:spacing w:after="60"/><w:ind w:left="720" w:hanging="360"/>`);
       if (b.t === "ol") return para("", `<w:r><w:t xml:space="preserve">${xml(b.n)}.\t</w:t></w:r>` + runsXML(b.text), `<w:spacing w:after="60"/><w:ind w:left="720" w:hanging="360"/>`);
+      if (b.t === "src") return para("", `<w:r><w:rPr><w:color w:val="555555"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr><w:t xml:space="preserve">${xml(b.text)}</w:t></w:r>`, `<w:spacing w:after="40"/>`);
       return para("", runsXML(b.text));
     }).join("");
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
@@ -118,7 +123,7 @@ const Exporter = (() => {
     const d = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xml(title)}</dc:title><dc:creator>Unmuddle</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${d}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${d}</dcterms:modified></cp:coreProperties>`;
   };
-  function toDocx(title, items) {
+  function toDocx(title, items, sources = []) {
     const enc = new TextEncoder();
     return new Blob([zip([
       ["[Content_Types].xml", CONTENT_TYPES],
@@ -126,7 +131,7 @@ const Exporter = (() => {
       ["docProps/core.xml", core(title)],
       ["word/_rels/document.xml.rels", DOC_RELS],
       ["word/styles.xml", STYLES],
-      ["word/document.xml", documentXML(compile(title, items))],
+      ["word/document.xml", documentXML(compile(title, items, sources))],
     ].map(([name, text]) => [name, enc.encode(text)]))], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
   }
 

@@ -28,6 +28,8 @@ All five phases are done.
 
 **Also done:** Greek/Hebrew forms grouped under their dictionary word in the cloud (`cloudWords` entries carry `forms` and `lemmas`), with the spellings in the tooltip and selected-word bar; clicking an entry searches all its spellings (`ui.siftGroup`). Function words skipped by dictionary word (more Greek: εἴτε, πλήν, ἑαυτοῦ…, and "say"/"be" verbs to match English). Per-project option `cloudByMeaning`: Greek/Hebrew join English words of the same meaning (`meaningOf()`), labelled by the English word used in the notes, else the first word of the gloss.
 
+**Also done:** translation partners outlined (`mark.alt`) when a cloud word is selected (`partnersOf()`, `altRegex()`), only in notes that match. Footnotes (`isFootLine()`, `splitFoot()`): kept in the snippet text, shown in `.note-foot`, skipped by the cloud and Sift, attached to the snippet above on split (`attachFootnotes()`), exported once each as Sources (`draftSources()`; `Exporter.compile/toMarkdown/toDocx/toPlain` take `sources`). Per-project `cloudMin` (2/3/4) in Options. Sidebar: the words area keeps at least 120px; on short screens with a word selected, Options scrolls within itself.
+
 ## To do
 - (nothing open)
 

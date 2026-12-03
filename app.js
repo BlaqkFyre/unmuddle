@@ -80,7 +80,8 @@ function cleanProject(p) {
   return { id: String(p.id), name: String(p.name || "Untitled project"), title: String(p.title ?? ""), created: Number(p.created) || now(), updated: Number(p.updated) || now(), cards, draft,
     cloudOffTags: lowerList(p.cloudOffTags), // tags whose notes are left out of the word cloud
     cloudIgnore: lowerList(p.cloudIgnore), // extra words the word cloud skips
-    cloudByMeaning: p.cloudByMeaning === true }; // word cloud: group Greek/Hebrew with English words of the same meaning
+    cloudByMeaning: p.cloudByMeaning === true, // word cloud: group Greek/Hebrew with English words of the same meaning
+    cloudMin: [2, 3, 4].includes(p.cloudMin) ? p.cloudMin : CLOUD_MIN }; // word cloud: fewest uses a word needs to show (2 = more than once)
 }
 
 const getCard = (p, id) => p.cards.find(c => c.id === id);
@@ -88,7 +89,10 @@ const placedSet = p => new Set(p.draft.filter(d => d.kind === "card").map(d => d
 const maxZ = p => p.cards.reduce((m, c) => Math.max(m, c.z || 0), 0);
 const cardW = c => c.w || SIZES[c.size] || SIZES.M;
 const draftTitle = p => (p.title || "").trim() || p.name;
-const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: (getCard(p, d.card)?.text || "").trim() }).filter(it => it.text);
+// The draft for Read view and export: pieces without their footnotes…
+const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: splitFoot(getCard(p, d.card)?.text || "").body.trim() }).filter(it => it.text);
+// …and the footnotes of every piece in the draft, each once, in draft order (the Sources list).
+const draftSources = p => [...new Set(p.draft.filter(d => d.kind === "card").flatMap(d => splitFoot(getCard(p, d.card)?.text || "").foot))];
 
 // ---------- Smart number spacing ----------
 // Pasted verses often lose the space after the verse number ("4I always…", "5For you…").
@@ -183,6 +187,32 @@ function cloudReason(p, c) {
   return c.cloud === false ? "note" : "on";
 }
 const inCloud = (p, c) => cloudReason(p, c) === "on";
+// ---------- Footnotes (copyright / source lines pasted with Bible text) ----------
+// e.g. "NET2full: Copyright notice at STEPBible.org/version.jsp?version=NET2full". They stay with the snippet,
+// show small at the bottom of a note, are left out of the word cloud and Sift, and go into a Sources list on export.
+const FOOT_LINE = /copyright notice at\s|^\s*(?:[\p{L}\p{N}._+-]{1,30}:\s*)?(?:copyright\b|©)/iu;
+const isFootLine = line => FOOT_LINE.test(line);
+function splitFoot(text) {
+  const body = [], foot = [];
+  for (const line of String(text).split("\n")) (isFootLine(line) ? foot : body).push(line);
+  return { body: body.join("\n").replace(/\s+$/, ""), foot: foot.map(s => s.trim()).filter(Boolean) };
+}
+// "Split on blank lines": a part that's only footnotes joins the snippet above it (or below, if it comes first).
+function attachFootnotes(parts) {
+  const out = [];
+  let waiting = "";
+  for (const part of parts) {
+    if (!splitFoot(part).body.trim()) { if (out.length) out[out.length - 1] += "\n" + part; else waiting += (waiting ? "\n" : "") + part; }
+    else { out.push(waiting ? part + "\n" + waiting : part); waiting = ""; }
+  }
+  if (waiting) out.push(waiting); // nothing but footnotes: keep them as a snippet
+  return out;
+}
+const footHTML = foot => foot.length ? `<div class="note-foot">${foot.map(f => `<div>${esc(f)}</div>`).join("")}</div>` : "";
+const noteTextHTML = (text, re, alt) => { const { body, foot } = splitFoot(text); return highlightHTML(body, re, alt) + footHTML(foot); };
+
+// "more than once" / "3 or more times" / "4 or more times", for the cloud's summary line.
+const usedTimes = p => (p.cloudMin || CLOUD_MIN) <= 2 ? "more than once" : `${p.cloudMin} or more times`;
 const lemmaKey = g => foldWord(g[0]).replace(/[^\p{L}]/gu, "");
 // Group by meaning (optional, per project): the English word a Greek/Hebrew gloss stands for, e.g. “God” → "god".
 // Prefers a gloss word that's also used in English in the notes, so θεός joins the English "God" entry.
@@ -199,11 +229,11 @@ function meaningOf(gloss, english) {
 // Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός), and function words are skipped
 // by their dictionary word too. With p.cloudByMeaning on, they also join English words of the same meaning.
 // Each entry: { key, word (label), n, notes, forms: [[spelling, count]…] most used first, lemmas: [[dictionary form, translit, gloss]…] }
-function cloudWords(p, min = CLOUD_MIN) {
+function cloudWords(p, min = p.cloudMin || CLOUD_MIN) {
   const notes = p.cards.filter(c => inCloud(p, c)), ignore = new Set(p.cloudIgnore.map(foldWord));
   const items = [], english = new Map();
   for (const c of notes) {
-    for (let w of c.text.match(/[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu) || []) {
+    for (let w of splitFoot(c.text).body.match(/[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu) || []) {
       w = w.replace(/['’]s$/iu, "").normalize("NFC");
       const fk = foldWord(w);
       if (!fk || isCloudStop(fk)) continue;
@@ -528,7 +558,7 @@ const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "
     <div class="head-row top-row"><span class="grip" aria-hidden="true" title="${flow ? "Drag to move this note" : "Drag the note to move it"}">⠿</span>${tagsHTML(c)}${delBtn(c)}</div>
     <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
-  <div class="note-text">${esc(c.text)}</div>
+  <div class="note-text">${noteTextHTML(c.text)}</div>
   ${flow ? "" : `<span class="resize-handle" title="Drag to resize · double-click to fit height to the text" aria-hidden="true"></span>`}
 </div>`;
 
@@ -582,6 +612,7 @@ function cloudHTML(p) {
       ${sel.lemmas.length ? `<span class="sel-gloss">${esc(meanings(sel))}</span>` : ""}
       <span class="muted small">${times(sel)}</span>
       ${breakdown(sel) ? `<span class="sel-forms small">${esc(breakdown(sel))}</span>` : ""}
+      ${ui.siftGroup?.alt?.length ? `<span class="sel-alt small"><mark class="alt">${esc(ui.siftGroup.alt.join(", "))}</mark> outlined where they share a note</span>` : ""}
       <span class="spacer"></span>
       <button class="mini" data-act="cloud-hide-word" data-word="${esc(sel.key)}" data-label="${esc(sel.word)}" title="Leave this word out of the cloud (undo any time in Options › Ignore words)">Hide from cloud</button>
       <button class="mini" data-act="cloud-word" data-key="${esc(sel.key)}" data-word="${esc(sel.word)}">Clear</button>
@@ -591,18 +622,20 @@ function cloudHTML(p) {
   const place = phone ? "" : `<span class="seg cloud-place" role="group" aria-label="Where the word cloud sits">
       <button class="mini ${side ? "" : "on"}" data-act="cloud-place" data-place="top" aria-pressed="${!side}" title="Word cloud above the board">Above</button><button class="mini ${side ? "on" : ""}" data-act="cloud-place" data-place="right" aria-pressed="${side}" title="Word cloud in a sidebar on the right">Side</button></span>`;
   return `<section class="cloud-panel ${side ? "side" : ""} ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
-    <header class="cloud-head"><h2>Word cloud</h2>${place}<span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} used more than once, from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
+    <header class="cloud-head"><h2>Word cloud</h2>${place}<span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} used ${usedTimes(p)}, from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
     ${selBar}
-    <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words used more than once yet. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
+    <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? `No words used ${usedTimes(p)} yet. Notes may be turned off, or only contain short or common words.` : "Add some notes and their most-used words will show here."}</p>`}</div>
     <details class="cloud-options" ${ui.cloudOpts ? "open" : ""}><summary>Options</summary>
       <div class="opt-row"><span class="opt-label">Tags in the cloud</span>
         ${tags.length ? tags.map(t => { const on = !p.cloudOffTags.includes(t.key); return `<button class="tag-chip filter ${on ? "on" : "struck"}" data-act="cloud-tag" data-tag="${esc(t.key)}" aria-pressed="${on}" title="${on ? "Click to leave this tag's notes out" : "Left out. Click to include"}">${esc(t.name)}</button>`; }).join("") : `<span class="muted small">No tags yet</span>`}</div>
       <div class="opt-row"><span class="opt-label">Ignore words</span>
         ${ign.map(w => `<span class="tag-chip">${esc(w)}<button class="tag-x" data-act="cloud-unignore" data-word="${esc(w)}" aria-label="Stop ignoring ${esc(w)}">×</button></span>`).join("")}
         <input class="tag-input" id="cloud-ignore" placeholder="+ word" maxlength="40" aria-label="Add a word for the cloud to ignore"></div>
+      <div class="opt-row"><span class="opt-label">Show words used</span>
+        <span class="seg" role="group" aria-label="Fewest uses a word needs to show">${[2, 3, 4].map(n => `<button class="mini ${(p.cloudMin || CLOUD_MIN) === n ? "on" : ""}" data-act="cloud-min" data-min="${n}" aria-pressed="${(p.cloudMin || CLOUD_MIN) === n}" title="${n === 2 ? "Every word used more than once (default)" : `Hide words used fewer than ${n} times`}">${n}+ times</button>`).join("")}</span></div>
       <div class="opt-row"><span class="opt-label">Languages</span>
-        <label class="check opt-check"><input type="checkbox" id="cloud-by-meaning" ${p.cloudByMeaning ? "checked" : ""}> Group by meaning across languages <span class="muted small">(God · θεός · אֱלֹהִים as one word)</span></label></div>
-      <p class="credit">Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός). Hover over one (or select it) for its English meaning and spellings. Meanings from <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> data by Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
+        <label class="check opt-check" title="English God, θεός and אֱלֹהִים count as one word"><input type="checkbox" id="cloud-by-meaning" ${p.cloudByMeaning ? "checked" : ""}> Group by meaning <span class="muted small">(God · θεός · אֱלֹהִים)</span></label></div>
+      <p class="credit" title="Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός). Hover over one, or select it, for its English meaning and spellings.">Greek/Hebrew meanings: <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> (Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)</p>
     </details>
   </div></div></section>`;
 }
@@ -638,7 +671,7 @@ function unmuddleHTML(p, placed) {
   </div>`;
   if (ui.read) {
     const items = draftItems(p);
-    return tools + `<article class="read">${items.length ? Exporter.toHTML(Exporter.compile(draftTitle(p), items)) : `<h1>${esc(draftTitle(p))}</h1><p class="empty">The draft is empty. Switch to Arrange and add some pieces.</p>`}</article>`;
+    return tools + `<article class="read">${items.length ? Exporter.toHTML(Exporter.compile(draftTitle(p), items, draftSources(p))) : `<h1>${esc(draftTitle(p))}</h1><p class="empty">The draft is empty. Switch to Arrange and add some pieces.</p>`}</article>`;
   }
   const unplaced = p.cards.filter(c => !placed.has(c.id)).sort((a, b) => a.created - b.created);
   const hasTags = projectTags(p).length > 0, useFilter = S.prefs.umTagFilter && hasTags;
@@ -686,17 +719,45 @@ function siftRegex() {
   return new RegExp(ui.wholeWord ? `(?<![\\p{L}\\p{N}\\p{M}])${safe}(?![\\p{L}\\p{N}\\p{M}])` : safe, "giu");
 }
 const countMatches = (text, re) => re ? (text.normalize("NFD").match(re) || []).length : 0;
-// Text with every match wrapped in <mark>, everything else escaped.
-function highlightHTML(text, re) {
+// Text with every match wrapped in <mark>, everything else escaped. `alt` matches (a selected word's
+// translation partner in the same note, e.g. "God" for θεός) get an outlined <mark class="alt"> instead.
+function highlightHTML(text, re, alt) {
   if (!re) return esc(text);
   text = text.normalize("NFD");
+  const spans = [];
+  for (const m of text.matchAll(re)) if (m[0]) spans.push([m.index, m.index + m[0].length, ""]);
+  if (alt) for (const m of text.matchAll(alt)) {
+    const s = m.index, e = s + m[0].length;
+    if (m[0] && !spans.some(([a, b]) => s < b && a < e)) spans.push([s, e, "alt"]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
   let out = "", last = 0;
-  for (const m of text.matchAll(re)) {
-    if (!m[0]) continue;
-    out += esc(text.slice(last, m.index)) + `<mark>${esc(m[0])}</mark>`;
-    last = m.index + m[0].length;
+  for (const [s, e, cls] of spans) {
+    out += esc(text.slice(last, s)) + `<mark${cls ? ` class="${cls}" title="Translation of the selected word"` : ""}>${esc(text.slice(s, e))}</mark>`;
+    last = e;
   }
   return out + esc(text.slice(last));
+}
+// The selected cloud word's translation partners, as a search: English meanings for a Greek/Hebrew word,
+// or the Greek/Hebrew spellings for an English word. Only used inside notes that match the selected word.
+function altRegex() {
+  const alt = ui.siftGroup && ui.sift.trim() === ui.siftGroup.label ? ui.siftGroup.alt : null;
+  if (!alt || !alt.length) return null;
+  return new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])(?:${alt.map(siftPattern).sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{N}\\p{M}])`, "giu");
+}
+// Words that a gloss stands for: "land: country/planet" → land, country, planet.
+const glossWords = gloss => (gloss.match(/\p{L}+/gu) || []).filter(t => t.length > 2 && !CLOUD_STOP.has(t.toLowerCase()));
+// Partners for a cloud entry (see altRegex). In "group by meaning" mode the entry already holds every language.
+function partnersOf(p, entry) {
+  if (p.cloudByMeaning) return [];
+  if (entry.lemmas.length) return [...new Set(entry.lemmas.flatMap(g => glossWords(g[2])))];
+  const found = new Set();
+  for (const c of p.cards) for (const w of splitFoot(c.text).body.match(/[\p{L}\p{M}]+/gu) || []) {
+    if (!isGreek(w) && !isHebrew(w)) continue;
+    const g = glossFor(w);
+    if (g && glossWords(g[2]).some(t => t.toLowerCase() === entry.key)) found.add(w.normalize("NFC"));
+  }
+  return [...found];
 }
 
 // Sift text and tag filter together: Mise hides non-matching snippets, the board dims them.
@@ -704,19 +765,19 @@ function highlightHTML(text, re) {
 function applyFilters() {
   const p = route().p;
   if (!p) return;
-  const re = siftRegex();
+  const re = siftRegex(), alt = altRegex();
   let shown = 0, total = 0, hitsAll = 0;
   $$(".snip[data-card], .note[data-card]").forEach(el => {
     const c = getCard(p, el.dataset.card);
     if (!c) return;
-    const hits = countMatches(c.text, re);
+    const hits = countMatches(splitFoot(c.text).body, re); // footnotes aren't searched
     const ok = (!re || hits > 0) && tagMatch(c, ui.tags, ui.tagMode);
     el.classList.toggle("nomatch", !ok);
     el.classList.toggle("match", !!re && ok);
     el.classList.toggle("current", !!re && ok && c.id === ui.currentId);
     if (re && ok) hitsAll += hits;
     const view = $(".note-text, .snip-view", el);
-    if (view) view.innerHTML = highlightHTML(c.text, ok ? re : null);
+    if (view) view.innerHTML = noteTextHTML(c.text, ok ? re : null, ok ? alt : null);
     if (el.classList.contains("snip")) { // Mise: show highlighted text instead of the edit box while sifting
       const was = el.classList.contains("sifting"), on = !!re && ok && !el.classList.contains("editing");
       el.classList.toggle("sifting", on);
@@ -764,7 +825,7 @@ function siftJump(dir) {
 function addSnippets(p, raw) {
   const text = raw.replace(/\r/g, "").trim();
   if (!text) return 0;
-  const parts = ui.split ? text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean) : [text];
+  const parts = ui.split ? attachFootnotes(text.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean)) : [text];
   const t = now(), added = [], tags = ui.composeTags.map(x => canonTag(p, x));
   let z = maxZ(p), spaced = 0;
   const originals = new Map(); // card → text before spacing, for Undo (never saved)
@@ -1202,6 +1263,7 @@ document.addEventListener("click", async e => {
     case "edit-note": editNote(p, b.dataset.id); break;
 
     // ----- Word cloud -----
+    case "cloud-min": p.cloudMin = Number(b.dataset.min); touch(p); render(); break;
     case "cloud-place": S.prefs.cloudSide = b.dataset.place; save(); render(); break;
     case "cloud-toggle": {
       S.prefs.cloudOpen = !S.prefs.cloudOpen; save();
@@ -1217,7 +1279,7 @@ document.addEventListener("click", async e => {
       else {
         if (ui.wholeWordBefore == null) ui.wholeWordBefore = ui.wholeWord;
         ui.sift = entry.word; ui.wholeWord = true;
-        ui.siftGroup = { key, label: entry.word, forms: entry.forms.map(f => f[0]) };
+        ui.siftGroup = { key, label: entry.word, forms: entry.forms.map(f => f[0]), alt: partnersOf(p, entry) };
       }
       ui.currentId = null;
       render();
@@ -1306,13 +1368,13 @@ document.addEventListener("click", async e => {
       const items = draftItems(p), title = draftTitle(p);
       if (!items.length) { toast("The draft is empty. Add some pieces first."); break; }
       if (act === "copy") {
-        try { await navigator.clipboard.writeText(Exporter.toPlain(title, items)); toast("Copied the draft as plain text"); }
+        try { await navigator.clipboard.writeText(Exporter.toPlain(title, items, draftSources(p))); toast("Copied the draft as plain text"); }
         catch { toast("Couldn't copy here. Try Markdown or Word instead."); }
       } else if (act === "export-md") {
-        download(`${fileName(title)}.md`, new Blob([Exporter.toMarkdown(title, items)], { type: "text/markdown;charset=utf-8" }));
+        download(`${fileName(title)}.md`, new Blob([Exporter.toMarkdown(title, items, draftSources(p))], { type: "text/markdown;charset=utf-8" }));
         toast("Markdown file downloaded");
       } else {
-        download(`${fileName(title)}.docx`, Exporter.toDocx(title, items));
+        download(`${fileName(title)}.docx`, Exporter.toDocx(title, items, draftSources(p)));
         toast("Word file downloaded");
       }
       break;
