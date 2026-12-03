@@ -83,9 +83,10 @@ window.unmuddleSmoke = async function () {
     const lum = s => { const n = (s.match(/[\d.]+/g) || []).map(Number); const [r, g2, b2] = s.startsWith("color(") ? n.map(v => v * 255) : n; return .2126 * r + .7152 * g2 + .0722 * b2; };
     await go("#/");
     q('[data-act="style-menu"]').click(); await wait();
+    check("credits: STEP Bible credited on the home page", /STEPBible\.org/.test(q(".credits")?.textContent) && /CC BY 4\.0/.test(q(".credits").textContent));
     check("styles: menu lists Plain + every style", !q("#style-menu").hidden && qa(".style-opt").length === STYLES.length + 1 && STYLES.length === 8, qa(".style-opt b").map(x => x.textContent).join(", "));
     key(document.body, "Escape"); await wait();
-    const wantBg = { bubblegum: "#fff0f7", periscope: "#0f1b2d", arcticspring: "#f2f8fb", sunflower: "#fffaea", olive: "#f4f4ec", midnight: "#13151d", boardroom: "#241512", techoffice: "#0d1512" };
+    const wantBg = { bubblegum: "#fff0f7", periscope: "#0f1b2d", arcticspring: "#f2f8fb", sunflower: "#fffaea", olive: "#f4f4ec", midnight: "#13151d", boardroom: "#241512", techoffice: "#143a32" };
     const hex = c => "#" + (c.match(/\d+/g) || []).slice(0, 3).map(v => (+v).toString(16).padStart(2, "0")).join("");
     const styleBad = [];
     for (const st of STYLES) {
@@ -361,6 +362,14 @@ window.unmuddleSmoke = async function () {
     check("cloud side: header and Options stay put while words scroll", Math.abs(optR().bottom - panelR().bottom) <= 1 && rect(q("#cloud-panel .cloud-head")).top >= panelR().top - 1 && q("#cloud-panel .cloud-inner").scrollTop === 0);
     cw("faith").click(); await wait();
     check("cloud side: clicking a word keeps the cloud's scroll", ci().scrollTop === 400 && q("#sift").value === "faith", `cloud ${ci().scrollTop}`);
+    // With Options open the selected-word bar collapses to one line; details stay in its tooltip.
+    const bar = () => q("#cloud-panel .cloud-selected"), shown = el => !!el && el.offsetParent !== null;
+    const fullH = bar().offsetHeight;
+    check("compact bar: full details while Options are closed", shown(bar().querySelector(".sel-times")) && !shown(bar().querySelector(".sel-short")));
+    q(".cloud-options summary").click(); await wait();
+    check("compact bar: one line while Options are open", !shown(bar().querySelector(".sel-times")) && shown(bar().querySelector(".sel-short")) && bar().offsetHeight <= 40 && bar().offsetHeight < fullH && /times in/.test(bar().title), `${fullH}px → ${bar().offsetHeight}px · "${bar().querySelector(".sel-short").textContent}"`);
+    q(".cloud-options summary").click(); await wait();
+    check("compact bar: back to full when Options close", shown(bar().querySelector(".sel-times")) && bar().offsetHeight === fullH);
     cw("faith").click(); await wait();
     check("cloud word: clearing puts Whole word back how it was", ui.wholeWord === false && !q('[data-act="whole-word"]').classList.contains("on"));
     tall.remove();

@@ -317,8 +317,8 @@ const STYLES = [
   { id: "sunflower", name: "Sunflower Field", note: "golden petals, leaf green & warm soil", tone: "light", sw: ["#fff3c4", "#f6b700", "#3f7d20"], bar: "#fff3c4" },
   { id: "olive", name: "Olive Grove", note: "sage olive, terracotta & cream", tone: "light", sw: ["#f4f4ec", "#56692a", "#9a4a26"], bar: "#eef1e2" },
   { id: "midnight", name: "Midnight Gold", note: "deep ink blue with gold", tone: "dark", sw: ["#13151d", "#1d2030", "#f2c14e"], bar: "#12141c" },
-  { id: "boardroom", name: "Boardroom Veneer", note: "mahogany panelling & green leather", tone: "dark", sw: ["#241512", "#4e2a2e", "#4fa97f"], bar: "#241512" },
-  { id: "techoffice", name: "Tech Office", note: "server-room black with mint", tone: "dark", sw: ["#0d1512", "#15211c", "#3ddc97"], bar: "#0d1512" },
+  { id: "boardroom", name: "Club Room", note: "mahogany panelling & green leather", tone: "dark", sw: ["#241512", "#4e2a2e", "#4fa97f"], bar: "#241512" },
+  { id: "techoffice", name: "Pine Terminal", note: "deep pine green with mint", tone: "dark", sw: ["#143a32", "#1c4a40", "#5eeab0"], bar: "#143a32" },
 ];
 const styleOf = id => STYLES.find(s => s.id === id);
 function applyTheme() {
@@ -409,6 +409,7 @@ function homeHTML() {
     <p class="muted">Your work is saved in this browser on this device. Download a backup file to keep a safe copy, move your projects to another device, or store them in GitHub. Restoring adds projects from the file and updates any that are newer in the file.</p>
     <div class="btn-row"><button class="btn" data-act="backup">Download backup</button><button class="btn" data-act="restore">Restore from backup</button></div>
   </section>
+  <p class="credits">Credits: Greek and Hebrew meanings in the word cloud come from <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> data by Tyndale House, licensed <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>.</p>
 </main>`;
 }
 function projectCard(p) {
@@ -609,15 +610,21 @@ function cloudHTML(p) {
   }).join("");
   // The selected word: how often it's used, its meaning(s), its spellings, and a way to hide it.
   const sel = active && all.words.find(w => w.key === active);
-  const selBar = sel ? `<div class="cloud-selected" role="status">
+  // In the sidebar with Options open it collapses to one line (CSS: .sel-short / .short); the full details
+  // stay in its tooltip. STEP Bible is credited on the meaning (CC BY 4.0).
+  const partners = ui.siftGroup?.alt?.length ? ui.siftGroup.alt.join(", ") : "";
+  const selTip = sel ? [sel.word + (sel.lemmas.length ? ` — ${meanings(sel)}` : ""), times(sel) + (breakdown(sel) ? `: ${breakdown(sel)}` : ""),
+    partners ? `${partners} outlined where they share a note` : ""].filter(Boolean).join(". ") : "";
+  const selBar = sel ? `<div class="cloud-selected" role="status" title="${esc(selTip)}">
       <span class="sel-word"${dirOf(sel.word)}>${esc(sel.word)}</span>
-      ${sel.lemmas.length ? `<span class="sel-gloss">${esc(meanings(sel))}</span>` : ""}
-      <span class="muted small">${times(sel)}</span>
+      ${sel.lemmas.length ? `<span class="sel-gloss" title="Meaning from STEPBible.org data by Tyndale House (CC BY 4.0)">${esc(meanings(sel))}</span>` : ""}
+      <span class="sel-short">${sel.lemmas.length ? `“${esc(sel.lemmas[0][2])}” · ` : ""}${sel.n}×</span>
+      <span class="muted small sel-times">${times(sel)}</span>
       ${breakdown(sel) ? `<span class="sel-forms small">${esc(breakdown(sel))}</span>` : ""}
-      ${ui.siftGroup?.alt?.length ? `<span class="sel-alt small"><mark class="alt">${esc(ui.siftGroup.alt.join(", "))}</mark> outlined where they share a note</span>` : ""}
+      ${partners ? `<span class="sel-alt small"><mark class="alt">${esc(partners)}</mark> outlined where they share a note</span>` : ""}
       <span class="spacer"></span>
-      <button class="mini" data-act="cloud-hide-word" data-word="${esc(sel.key)}" data-label="${esc(sel.word)}" title="Leave this word out of the cloud (undo any time in Options › Ignore words)">Hide from cloud</button>
-      <button class="mini" data-act="cloud-word" data-key="${esc(sel.key)}" data-word="${esc(sel.word)}">Clear</button>
+      <button class="mini" data-act="cloud-hide-word" data-word="${esc(sel.key)}" data-label="${esc(sel.word)}" title="Leave this word out of the cloud (undo any time in Options › Ignore words)"><span class="full">Hide from cloud</span><span class="short">Hide</span></button>
+      <button class="mini" data-act="cloud-word" data-key="${esc(sel.key)}" data-word="${esc(sel.word)}" aria-label="Clear the selected word"><span class="full">Clear</span><span class="short">×</span></button>
     </div>` : "";
   const tags = projectTags(p), ign = p.cloudIgnore;
   const side = cloudSide();
@@ -637,7 +644,6 @@ function cloudHTML(p) {
         <span class="seg" role="group" aria-label="Fewest uses a word needs to show">${[2, 3, 4].map(n => `<button class="mini ${(p.cloudMin || CLOUD_MIN) === n ? "on" : ""}" data-act="cloud-min" data-min="${n}" aria-pressed="${(p.cloudMin || CLOUD_MIN) === n}" title="${n === 2 ? "Every word used more than once (default)" : `Hide words used fewer than ${n} times`}">${n}+ times</button>`).join("")}</span></div>
       <div class="opt-row"><span class="opt-label">Languages</span>
         <label class="check opt-check" title="English God, θεός and אֱלֹהִים count as one word"><input type="checkbox" id="cloud-by-meaning" ${p.cloudByMeaning ? "checked" : ""}> Group by meaning <span class="muted small">(God · θεός · אֱלֹהִים)</span></label></div>
-      <p class="credit" title="Greek and Hebrew words are grouped under their dictionary word (θεοῦ, θεόν → θεός). Hover over one, or select it, for its English meaning and spellings.">Greek/Hebrew meanings: <a href="https://www.stepbible.org/" target="_blank" rel="noopener">STEPBible.org</a> (Tyndale House, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>)</p>
     </details>
   </div></div></section>`;
 }

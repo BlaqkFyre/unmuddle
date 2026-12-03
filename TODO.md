@@ -30,6 +30,8 @@ All five phases are done.
 
 **Also done:** translation partners outlined (`mark.alt`) when a cloud word is selected (`partnersOf()`, `altRegex()`), only in notes that match. Footnotes (`isFootLine()`, `splitFoot()`): kept in the snippet text, shown in `.note-foot`, skipped by the cloud and Sift, attached to the snippet above on split (`attachFootnotes()`), exported once each as Sources (`draftSources()`; `Exporter.compile/toMarkdown/toDocx/toPlain` take `sources`). Per-project `cloudMin` (2/3/4) in Options. Sidebar: the words area keeps at least 120px; on short screens with a word selected, Options scrolls within itself.
 
+**Also done:** styles Club Room (id `boardroom`, mahogany and green leather) and Pine Terminal (id `techoffice`, deep pine green with mint; was near-black, changed to a coloured background). Sidebar: the selected-word bar collapses to one line while Options are open (`.sel-short`, details in its tooltip). STEP Bible credit moved from Options to the home page (`.credits`) and the meaning's tooltip.
+
 ## To do
 - (nothing open)
 
