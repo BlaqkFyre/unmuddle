@@ -168,7 +168,10 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 .view-board .toolbar { padding: .7rem 1rem 0; max-width: 1100px; margin: 0 auto .7rem; }
 .zoom { display: inline-flex; align-items: center; gap: .3rem; }
 .zoom span { min-width: 3em; text-align: center; }
-.board-wrap { height: calc(100vh - 180px); height: calc(100dvh - 180px); min-height: 320px; overflow: auto; background: var(--board); border-top: 1px solid var(--line); }
+.board-wrap { height: calc(100vh - 180px); height: calc(100dvh - 180px); min-height: 320px; overflow: auto; overscroll-behavior: contain; background: var(--board); border-top: 1px solid var(--line); }
+/* Board and (optional) word cloud sidebar side by side, same height, each scrolling on its own. */
+.board-area { display: flex; align-items: stretch; height: calc(100vh - 180px); height: calc(100dvh - 180px); min-height: 320px; border-top: 1px solid var(--line); }
+.board-area .board-wrap { flex: 1; min-width: 0; height: auto; min-height: 0; border-top: 0; }
 .board { position: relative; background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px); }
 .board-inner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .note { position: absolute; width: 240px; display: flex; flex-direction: column; background: var(--c); border-radius: 12px; box-shadow: var(--shadow); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; padding: var(--pad); }
@@ -208,6 +211,16 @@ main { max-width: 1100px; margin: 0 auto; padding: 1rem; }
 .cloud-word.w3 { color: var(--accent); font-weight: 700; }
 .cloud-word:hover { background: var(--accent-soft); opacity: 1; }
 .cloud-word.on { background: var(--accent); color: var(--accent-ink); opacity: 1; }
+/* Above / Side switch in the cloud header (PC only) */
+.cloud-place { order: 3; margin-left: auto; }
+/* Word cloud as a right-hand sidebar: slides open, the board narrows, and it scrolls by itself. */
+.cloud-panel.side { display: block; flex: none; width: 0; max-width: none; margin: 0; padding: 0; overflow: hidden; border-left: 0 solid var(--line); transition: width .28s ease; }
+.cloud-panel.side.open { width: 360px; border-left-width: 1px; margin: 0; }
+.cloud-panel.side .cloud-inner { width: 360px; height: 100%; overflow-y: auto; overscroll-behavior: contain; background: var(--raised); }
+.cloud-panel.side .cloud-card { border: 0; border-radius: 0; padding: 0 16px 16px; min-height: 100%; }
+.cloud-panel.side .cloud-head { position: sticky; top: 0; z-index: 2; padding: 16px 0 10px; background: var(--raised); box-shadow: 0 1px 0 var(--line); }
+.cloud-panel.side .cloud { max-height: none; overflow: visible; }
+
 /* The selected word: count, English meaning, Hide from cloud */
 .cloud-selected { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--accent-soft); }
 .cloud-selected .sel-word { font-weight: 700; color: var(--accent); font-size: 1.05rem; }

@@ -15,7 +15,7 @@ window.unmuddleSmoke = async function () {
   const ptr = (target, kind, x, y) => target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y }));
   const visible = sel => qa(sel).filter(e => !e.classList.contains("nomatch") && e.offsetParent !== null);
   const others = () => JSON.stringify(S.projects.filter(p => p.name !== "__smoke__").map(p => [p.id, p.updated, p.cards.length]));
-  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen, styleBefore = S.prefs.style || "";
+  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen, styleBefore = S.prefs.style || "", sideBefore = S.prefs.cloudSide || "top";
   let p;
   try {
     // ---------- Smart number spacing: the rule itself ----------
@@ -296,6 +296,30 @@ window.unmuddleSmoke = async function () {
     const be = q(".note-edit"); type(be, be.value + " zebra zebra"); be.dispatchEvent(new FocusEvent("blur")); await wait(); // (.blur() does nothing in a background tab)
     check("cloud panel: updates when a note changes", !!cw("zebra") && cw("zebra").title.startsWith("zebra: 2 times in 1 note"), cw("zebra")?.title);
 
+    // Cloud above or in a right-hand sidebar (PC). In the sidebar, cloud and board scroll on their own.
+    check("cloud place: above by default, with a switch", !q(".board-area #cloud-panel") && !!q('[data-act="cloud-place"][data-place="right"]') && q('[data-act="cloud-place"][data-place="top"]').classList.contains("on"));
+    q('[data-act="cloud-place"][data-place="right"]').click(); await wait(350);
+    const area = q(".board-area"), bw = q("#board-wrap"), side = q("#cloud-panel");
+    check("cloud side: sidebar to the right of the board, remembered", area.lastElementChild === side && side.classList.contains("side") && JSON.parse(localStorage["unmuddle-v1"]).prefs.cloudSide === "right");
+    check("cloud side: board narrows to make room", Math.abs(bw.offsetWidth + side.offsetWidth - area.clientWidth) <= 2 && side.offsetWidth === 360, `board ${bw.offsetWidth} + cloud ${side.offsetWidth} vs ${area.clientWidth}`);
+    check("cloud side: same height as the board", Math.abs(side.offsetHeight - bw.offsetHeight) <= 1, `${side.offsetHeight} / ${bw.offsetHeight}`);
+    const tall = document.createElement("style"); tall.textContent = ".cloud-panel.side .cloud-card{min-height:3000px}"; document.head.append(tall); // test only: make the cloud long
+    await wait();
+    const ci = () => q("#cloud-panel .cloud-inner"), pageY0 = scrollY;
+    bw.scrollTop = 120; ci().scrollTop = 0; await wait();
+    ci().scrollTop = 400; await wait();
+    check("cloud side: scrolling the cloud doesn't move the board or page", bw.scrollTop === 120 && ci().scrollTop === 400 && scrollY === pageY0, `board ${bw.scrollTop}, cloud ${ci().scrollTop}, page ${scrollY}`);
+    bw.scrollTop = 300; await wait();
+    check("cloud side: scrolling the board doesn't move the cloud", ci().scrollTop === 400 && bw.scrollTop === 300);
+    check("cloud side: scroll doesn't spill over at the ends", getComputedStyle(ci()).overscrollBehaviorY === "contain" && getComputedStyle(bw).overscrollBehaviorY === "contain");
+    cw("faith").click(); await wait();
+    check("cloud side: clicking a word keeps the cloud's scroll", ci().scrollTop === 400 && q("#sift").value === "faith", `cloud ${ci().scrollTop}`);
+    cw("faith").click(); await wait();
+    check("cloud word: clearing puts Whole word back how it was", ui.wholeWord === false && !q('[data-act="whole-word"]').classList.contains("on"));
+    tall.remove();
+    q('[data-act="cloud-place"][data-place="top"]').click(); await wait(350);
+    check("cloud place: back above the board", !q(".board-area #cloud-panel") && !q("#cloud-panel").classList.contains("side") && S.prefs.cloudSide === "top");
+
     // ☁ on each note: on by default; turning it off leaves the note's words out.
     check("note ☁: on by default", qa(".note .cloud-btn").length === 3 && qa(".note .cloud-btn").every(x => x.classList.contains("on") && x.getAttribute("aria-pressed") === "true"));
     q(`.note[data-card="${b.id}"] .cloud-btn`).click(); await wait(); refresh();
@@ -310,7 +334,8 @@ window.unmuddleSmoke = async function () {
     await go(`#/p/${p.id}/board`);
 
     // Tags in the cloud (Options): a tag turned off leaves its notes out, and wins over the note's own ☁.
-    q(".cloud-options summary").click(); await wait();
+    if (!q(".cloud-options").open) q(".cloud-options summary").click();
+    await wait();
     check("cloud options: open", q(".cloud-options").open && qa('[data-act="cloud-tag"]').length === 2, qa('[data-act="cloud-tag"]').map(x => x.textContent).join(","));
     q('[data-act="cloud-tag"][data-tag="grace"]').click(); await wait(); refresh();
     check("cloud tag off: its notes are left out", p.cloudOffTags.includes("grace") && /from 1 of 3 notes/.test(q("#cloud-summary").textContent) && !cw("alpha") && !!cw("beta"), q("#cloud-summary").textContent);
@@ -477,8 +502,8 @@ window.unmuddleSmoke = async function () {
     check("no errors", false, err && err.stack || err);
   } finally {
     S.projects = S.projects.filter(x => x.name !== "__smoke__");
-    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore; S.prefs.style = styleBefore; applyTheme();
-    ui.sift = ""; ui.wholeWord = false; ui.currentId = null;
+    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore; S.prefs.style = styleBefore; S.prefs.cloudSide = sideBefore; applyTheme();
+    ui.sift = ""; ui.wholeWord = false; ui.currentId = null; ui.cloudOpts = false;
     save();
     await go("#/");
     check("other projects untouched", others() === before);

@@ -40,7 +40,7 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
   if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
   s.projects = s.projects.map(cleanProject).filter(Boolean);
-  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, style: "", ...(s.prefs || {}) };
+  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, cloudSide: "top", style: "", ...(s.prefs || {}) };
   return s;
 }
 let saveTimer;
@@ -298,7 +298,10 @@ function render() {
   if (ui.pid !== r.p.id) { ui.pid = r.p.id; ui.sift = ""; ui.tags = []; ui.umTags = []; ui.composeTags = []; }
   const keys = new Set(projectTags(r.p).map(t => t.key)); // drop filters for tags that no longer exist
   ui.tags = ui.tags.filter(k => keys.has(k)); ui.umTags = ui.umTags.filter(k => keys.has(k));
+  const cloudTop = $("#cloud-panel .cloud-inner")?.scrollTop || 0; // the cloud keeps its own scroll through a redraw
   app.innerHTML = projectHTML(r.p, r.view);
+  const ci = $("#cloud-panel .cloud-inner");
+  if (ci) ci.scrollTop = cloudTop;
   document.title = `${r.p.name} · Unmuddle`;
   $$(".snip-text").forEach(grow);
   applyFilters();
@@ -443,13 +446,18 @@ function boardHTML(p, placed) {
     <span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>
   </div>
   <div class="board-tags">${tagBarHTML(p, "main")}</div>
-  ${cloudHTML(p)}
-  <div class="board-wrap" id="board-wrap">
-    <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${UNIT * z}px ${UNIT * z}px;background-position:${-UNIT / 2 * z}px ${-UNIT / 2 * z}px">
-      <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
+  ${cloudSide() ? "" : cloudHTML(p)}
+  <div class="board-area ${cloudSide() ? "with-side" : ""}">
+    <div class="board-wrap" id="board-wrap">
+      <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${UNIT * z}px ${UNIT * z}px;background-position:${-UNIT / 2 * z}px ${-UNIT / 2 * z}px">
+        <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
+      </div>
     </div>
+    ${cloudSide() ? cloudHTML(p) : ""}
   </div>`;
 }
+// On a PC the word cloud can sit above the board or in a sidebar on the right (remembered). Phones always use above.
+const cloudSide = () => !isPhone() && S.prefs.cloudSide === "right";
 const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "span-" + PHONE_SPAN[c.size] : ""} ${!flow && c.h ? "fixed-h" : ""}" data-card="${c.id}" ${flow ? "" : `style="left:${c.x}px;top:${c.y}px;width:${cardW(c)}px;${c.h ? `height:${c.h}px;` : ""}z-index:${c.z}"`}>
   <header class="card-head">
     <div class="head-row top-row">${flow ? "" : `<span class="grip" aria-hidden="true" title="Drag the note to move it">⠿</span>`}${tagsHTML(c)}${delBtn(c)}</div>
@@ -501,8 +509,11 @@ function cloudHTML(p) {
       <button class="mini" data-act="cloud-word" data-word="${esc(sel.word)}">Clear</button>
     </div>` : "";
   const tags = projectTags(p), ign = p.cloudIgnore;
-  return `<section class="cloud-panel ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
-    <header class="cloud-head"><h2>Word cloud</h2><span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
+  const side = cloudSide();
+  const place = phone ? "" : `<span class="seg cloud-place" role="group" aria-label="Where the word cloud sits">
+      <button class="mini ${side ? "" : "on"}" data-act="cloud-place" data-place="top" aria-pressed="${!side}" title="Word cloud above the board">Above</button><button class="mini ${side ? "on" : ""}" data-act="cloud-place" data-place="right" aria-pressed="${side}" title="Word cloud in a sidebar on the right">Side</button></span>`;
+  return `<section class="cloud-panel ${side ? "side" : ""} ${S.prefs.cloudOpen ? "open" : ""}" id="cloud-panel" aria-label="Word cloud" ${S.prefs.cloudOpen ? "" : "inert"}><div class="cloud-inner"><div class="cloud-card">
+    <header class="cloud-head"><h2>Word cloud</h2>${place}<span class="muted small" id="cloud-summary">${words.length ? `${plural(words.length, "word")} from ${notes} of ${plural(p.cards.length, "note")} · click a word to find it` : ""}</span></header>
     ${selBar}
     <div class="cloud">${cloud || `<p class="empty">${p.cards.length ? "No words to show. Notes may be turned off, or only contain short or common words." : "Add some notes and their most-used words will show here."}</p>`}</div>
     <details class="cloud-options" ${ui.cloudOpts ? "open" : ""}><summary>Options</summary>
@@ -523,9 +534,14 @@ function cloudBtn(c) {
     : `Left out because the tag “${why}” is off in the word cloud`;
   return `<button class="cloud-btn ${why === "on" ? "on" : why === "note" ? "off" : "off by-tag"}" data-act="cloud-note" data-id="${c.id}" aria-pressed="${why === "on"}" title="${esc(title)}" aria-label="${esc(title)}">☁</button>`;
 }
+// Redraw the cloud, keeping where its own scroll was (it scrolls separately from the board).
 function refreshCloud(p) {
   const panel = $("#cloud-panel");
-  if (panel) panel.outerHTML = cloudHTML(p);
+  if (!panel) return;
+  const top = $(".cloud-inner", panel)?.scrollTop || 0;
+  panel.outerHTML = cloudHTML(p);
+  const inner = $("#cloud-panel .cloud-inner");
+  if (inner) inner.scrollTop = top;
 }
 
 // --- Unmuddle ---
@@ -1014,7 +1030,7 @@ document.addEventListener("click", async e => {
     }
 
     case "whole-word":
-      ui.wholeWord = !ui.wholeWord; ui.currentId = null;
+      ui.wholeWord = !ui.wholeWord; ui.currentId = null; ui.wholeWordBefore = null;
       b.classList.toggle("on", ui.wholeWord); b.setAttribute("aria-pressed", ui.wholeWord);
       applyFilters();
       break;
@@ -1061,6 +1077,7 @@ document.addEventListener("click", async e => {
     case "edit-note": editNote(p, b.dataset.id); break;
 
     // ----- Word cloud -----
+    case "cloud-place": S.prefs.cloudSide = b.dataset.place; save(); render(); break;
     case "cloud-toggle": {
       S.prefs.cloudOpen = !S.prefs.cloudOpen; save();
       const panel = $("#cloud-panel");
@@ -1070,7 +1087,10 @@ document.addEventListener("click", async e => {
     }
     case "cloud-word": { // find the word on the board; clicking the same word again clears the search
       const w = b.dataset.word, same = ui.wholeWord && foldWord(ui.sift.trim()) === foldWord(w);
-      ui.sift = same ? "" : w; ui.wholeWord = true; ui.currentId = null;
+      // A cloud word searches whole words; clearing it puts Whole word back how you had it.
+      if (same) { ui.sift = ""; ui.wholeWord = !!ui.wholeWordBefore; ui.wholeWordBefore = null; }
+      else { if (ui.wholeWordBefore == null) ui.wholeWordBefore = ui.wholeWord; ui.sift = w; ui.wholeWord = true; }
+      ui.currentId = null;
       render();
       if (!same) siftJump(1);
       break;
@@ -1094,6 +1114,7 @@ document.addEventListener("click", async e => {
       const k = b.dataset.word, label = b.dataset.label;
       if (!p.cloudIgnore.includes(k)) p.cloudIgnore.push(k);
       ui.sift = ""; ui.currentId = null;
+      if (ui.wholeWordBefore != null) { ui.wholeWord = ui.wholeWordBefore; ui.wholeWordBefore = null; }
       touch(p); render();
       toast(`“${label}” hidden from the cloud`, () => { p.cloudIgnore = p.cloudIgnore.filter(w => w !== k); touch(p); render(); });
       break;
@@ -1182,7 +1203,7 @@ document.addEventListener("submit", e => {
 
 document.addEventListener("input", e => {
   const el = e.target, p = route().p;
-  if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
+  if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; ui.wholeWordBefore = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
   if (!p) return;
   if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
   else if (el.dataset.hedit) { const d = p.draft.find(x => x.id === el.dataset.hedit); if (d) { d.text = el.value; touch(p, true); } }
