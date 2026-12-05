@@ -8,6 +8,15 @@ Each project goes through three steps:
 2. **Scatterboard** (arrange): every snippet becomes a sticky note on a board. Drag notes around, change their colour, double-click to edit, add new notes, zoom, or *Tidy* them into a grid.
 3. **Unmuddle** (compile): add pieces to the draft, put them in order (drag ⠿ or use the ↑ ↓ buttons), add section headings, and edit. *Read* shows the finished document. Export to **Word (.docx)** or **Markdown (.md)**, or copy it as plain text.
 
+**Gleanings:** pick out just the words you need from a snippet. Select some words in a note on the Scatterboard (or in a snippet in Mise) and tap **❝ Glean**.
+- The gleaning sits **on top of its snippet**, under the note's header. It holds the words you picked plus a box for **your own note** about them. Fold it to a small **pill** with ▴, and click the pill to open it again.
+- The gleaned words are **underlined in the snippet**. Click them to open their gleaning. **↩** on a gleaning goes the other way: it shows (and on the board, briefly outlines) where the words come from.
+- **Show: All / Snippets / Gleanings** on the Scatterboard: *Snippets* hides the gleanings, and *Gleanings* shows only them, as cards in a tidy grid in the board's reading order, each with a ↩ link to its snippet. Sift searches a gleaning's words and note there. Your choice is remembered.
+- **+ Draft** puts a gleaning in the Unmuddle draft on its own: its words, then your note. Unplaced gleanings are also listed under **Gleanings** in the Pieces panel. The snippet's footnotes still go into Sources.
+- The **word cloud counts snippets only**, never gleanings, so gleaning a word doesn't make it look more used.
+- If you edit a snippet so the gleaned words are no longer in it, the gleaning keeps them and says so. Deleting a gleaning (×) has Undo and leaves the snippet as it was.
+- On the PC board, a note's text can be selected, so drag a note by its header, grip or edges instead.
+
 **Space after verse numbers:** when you paste or add text, a number stuck to the front of a word gets a space ("4I always" → "4 I always", "5For" → "5 For"). Units and endings that belong next to a number stay as they are (5km, 2ltr, 250ml, 3rd, 5pm, 1990s, 3D, 16a), and so do numbers after letters (MP3, H2O). A message says how many spaces were added, with **Undo**. Turn it off with the checkbox in the Mise composer, and the app remembers.
 
 **Footnotes:** copyright and source lines pasted with Bible text (e.g. *NET2full: Copyright notice at STEPBible.org/version.jsp?version=NET2full*, or lines starting "Copyright" or "©") stay with their snippet. They show small at the bottom of the note, are left out of the word cloud and Sift, stay with the snippet above when you split on blank lines, and are listed once each under **Sources** at the end of Read view and the Word, Markdown and copied text.

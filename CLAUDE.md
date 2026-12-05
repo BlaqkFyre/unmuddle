@@ -9,12 +9,14 @@ A personal web app for note taking and writing preparation. Local folder: `C:\Us
   - **Mise** (from *mise en place*, "everything in its place"): quick capture of snippets.
   - **Scatterboard**: free-form board of sticky notes made from the Mise snippets.
   - **Unmuddle**: ordered draft (pieces + section headings), Read view, export.
-- Search is called **Sift**.
+- Search is called **Sift**. Words picked out of a snippet are **gleanings** (button: ❝ Glean).
 
 ## How it's built
 - Plain HTML/CSS/JS, no build step, no dependencies (same style as the owner's other apps). See README for the file list.
 - Read `TODO.md` for the agreed decisions and the phase plan before starting work.
-- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, prefs:{umTagFilter, numberSpacing, cloudOpen, cloudSide, style}, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated, tags:[], size:"S|M|L|XL", w:null|number, h:null|number, cloud:true|false}], cloudOffTags:[], cloudIgnore:[], cloudByMeaning:false, cloudMin:2, draft:[{id, kind:"card", card} | {id, kind:"heading", text}]}]}`. Tags keep the spelling first used in the project and match ignoring capitals.
+- Data lives in `localStorage["unmuddle-v1"]`: `{version, mode, prefs:{umTagFilter, numberSpacing, cloudOpen, cloudSide, style, boardShow:"all|snippets|gleanings"}, projects:[{id, name, title, created, updated, cards:[{id, text, color, x, y, z, created, updated, tags:[], size:"S|M|L|XL", w:null|number, h:null|number, cloud:true|false, gleans:[{id, text, note, nth, open, created}]}], cloudOffTags:[], cloudIgnore:[], cloudByMeaning:false, cloudMin:2, draft:[{id, kind:"card", card} | {id, kind:"glean", card, glean} | {id, kind:"heading", text}]}]}`.
+- **Gleanings** are words picked out of a snippet (`card.gleans`): `text` is the words as selected (NFC), `nth` which occurrence of them in the snippet's text without footnotes. They're located by searching, never by stored offsets, so editing the snippet elsewhere doesn't break them (`gleanSpan()`). The word cloud must only count `card.text`, never gleanings. A draft item of kind "glean" also carries `card`, so code that removes a card's draft items by `d.card` removes its gleanings' too.
+- Tags keep the spelling first used in the project and match ignoring capitals.
 - `w` is a custom width from drag-resize (then `size` is the nearest preset, used for phone columns); `h` is a fixed height (null = fits the text). The board is a 24px grid (`UNIT`, `MARGIN` 48, `GAP` 24); positions and sizes snap to it.
 - Colours: `data-tone` (light/dark) on <html> sets the base colours and `data-theme` names the style; dark-only tweaks use `[data-tone="dark"]`. Eight styles (`STYLES` in app.js): six match Bridging Terms, plus Club Room (`boardroom`) and Pine Terminal (`techoffice`). Use theme variables (`--bg`, `--panel`, `--raised`, `--accent`…), never fixed colours.
 - Design: keep the spacing system in styles.css (`--pad` 12px all round, `--ctl` 24px controls, `--gap`, equal space either side of the note divider). The smoke test measures these.

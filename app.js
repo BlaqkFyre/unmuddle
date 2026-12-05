@@ -40,7 +40,8 @@ function load() {
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch (e) { console.error(e); }
   if (!s || !Array.isArray(s.projects)) s = { version: 1, mode: "auto", projects: [] };
   s.projects = s.projects.map(cleanProject).filter(Boolean);
-  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, cloudSide: "top", style: "", ...(s.prefs || {}) };
+  s.prefs = { umTagFilter: true, numberSpacing: true, cloudOpen: false, cloudSide: "top", style: "", boardShow: "all", ...(s.prefs || {}) };
+  if (!["all", "snippets", "gleanings"].includes(s.prefs.boardShow)) s.prefs.boardShow = "all";
   return s;
 }
 let saveTimer;
@@ -72,10 +73,17 @@ function cleanProject(p) {
     size: SIZES[c.size] ? c.size : "S", // notes from before sizes existed were about S width
     w: Number.isFinite(c.w) && c.w >= MIN_W && c.w <= MAX_W ? snap(c.w) : null, // custom width from drag-resize
     h: Number.isFinite(c.h) && c.h >= MIN_H && c.h <= MAX_H ? snap(c.h) : null, // fixed height from drag-resize (null = fits the text)
+    // Gleanings: words picked out of this snippet. text = the words (as selected), note = your own words about them,
+    // nth = which occurrence of those words in the snippet (0 = first), open = shown as a note (false = a pill).
+    gleans: (Array.isArray(c.gleans) ? c.gleans : []).filter(g => g && g.id && String(g.text ?? "").trim()).map(g => ({
+      id: String(g.id), text: String(g.text), note: String(g.note ?? ""), nth: Number.isInteger(g.nth) && g.nth >= 0 ? g.nth : 0,
+      open: g.open !== false, created: Number(g.created) || now() })),
   }));
-  const ids = new Set(cards.map(c => c.id));
-  const draft = (Array.isArray(p.draft) ? p.draft : []).filter(d => d && d.id && (d.kind === "heading" || (d.kind === "card" && ids.has(d.card))))
-    .map(d => d.kind === "heading" ? { id: String(d.id), kind: "heading", text: String(d.text ?? "") } : { id: String(d.id), kind: "card", card: String(d.card) });
+  const ids = new Set(cards.map(c => c.id)), gleanIds = new Set(cards.flatMap(c => c.gleans.map(g => c.id + "/" + g.id)));
+  const draft = (Array.isArray(p.draft) ? p.draft : []).filter(d => d && d.id && (d.kind === "heading" || (d.kind === "card" && ids.has(d.card)) || (d.kind === "glean" && gleanIds.has(d.card + "/" + d.glean))))
+    .map(d => d.kind === "heading" ? { id: String(d.id), kind: "heading", text: String(d.text ?? "") }
+      : d.kind === "glean" ? { id: String(d.id), kind: "glean", card: String(d.card), glean: String(d.glean) }
+      : { id: String(d.id), kind: "card", card: String(d.card) });
   const lowerList = list => [...new Set((Array.isArray(list) ? list : []).map(x => normTag(x).toLowerCase()).filter(Boolean))];
   return { id: String(p.id), name: String(p.name || "Untitled project"), title: String(p.title ?? ""), created: Number(p.created) || now(), updated: Number(p.updated) || now(), cards, draft,
     cloudOffTags: lowerList(p.cloudOffTags), // tags whose notes are left out of the word cloud
@@ -89,10 +97,41 @@ const placedSet = p => new Set(p.draft.filter(d => d.kind === "card").map(d => d
 const maxZ = p => p.cards.reduce((m, c) => Math.max(m, c.z || 0), 0);
 const cardW = c => c.w || SIZES[c.size] || SIZES.M;
 const draftTitle = p => (p.title || "").trim() || p.name;
-// The draft for Read view and export: pieces without their footnotes…
-const draftItems = p => p.draft.map(d => d.kind === "heading" ? { kind: "heading", text: d.text.trim() } : { kind: "card", text: splitFoot(getCard(p, d.card)?.text || "").body.trim() }).filter(it => it.text);
-// …and the footnotes of every piece in the draft, each once, in draft order (the Sources list).
-const draftSources = p => [...new Set(p.draft.filter(d => d.kind === "card").flatMap(d => splitFoot(getCard(p, d.card)?.text || "").foot))];
+// The draft for Read view and export: pieces without their footnotes (a gleaning is its words, then your note)…
+const draftItems = p => p.draft.map(d => {
+  if (d.kind === "heading") return { kind: "heading", text: d.text.trim() };
+  if (d.kind === "glean") { const g = getGlean(p, d.card, d.glean); return { kind: "card", text: g ? [g.text.trim(), g.note.trim()].filter(Boolean).join("\n\n") : "" }; }
+  return { kind: "card", text: splitFoot(getCard(p, d.card)?.text || "").body.trim() };
+}).filter(it => it.text);
+// …and the footnotes of every piece in the draft, each once, in draft order (the Sources list). A gleaning brings its snippet's.
+const draftSources = p => [...new Set(p.draft.filter(d => d.kind !== "heading").flatMap(d => splitFoot(getCard(p, d.card)?.text || "").foot))];
+
+// ---------- Gleanings ----------
+// Words picked out of a snippet: select them in a note (on the board or in Mise) and tap ❝ Glean.
+// A gleaning shows on top of its snippet (as a note, or folded to a pill), its words are marked in the snippet,
+// and it can go into the draft on its own. The word cloud counts snippets only, never gleanings.
+const gleansOf = c => c.gleans || (c.gleans = []);
+const getGlean = (p, cid, gid) => getCard(p, cid)?.gleans?.find(g => g.id === gid);
+const gleanCount = p => p.cards.reduce((n, c) => n + (c.gleans?.length || 0), 0);
+const gleanPlacedSet = p => new Set(p.draft.filter(d => d.kind === "glean").map(d => d.glean));
+// Every start position of `q` in `text`.
+function occurrences(text, q) {
+  const out = [];
+  if (!q) return out;
+  for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + 1)) out.push(i);
+  return out;
+}
+// Where a gleaning's words are in a text (already in the same Unicode form): [start, end], or null if they're gone.
+function gleanSpanIn(text, q, nth) {
+  const hits = occurrences(text, q);
+  if (!hits.length) return null;
+  const s = hits[Math.min(nth, hits.length - 1)];
+  return [s, s + q.length];
+}
+const gleanSpan = (c, g) => gleanSpanIn(splitFoot(c.text).body.normalize("NFC"), g.text.normalize("NFC"), g.nth);
+// A snippet's gleanings in the order their words appear in it (any whose words are gone come last).
+const sortedGleans = c => [...gleansOf(c)].map(g => ({ g, at: gleanSpan(c, g)?.[0] ?? Infinity })).sort((a, b) => a.at - b.at || a.g.created - b.g.created).map(x => x.g);
+const shortQuote = (s, n = 42) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
 
 // ---------- Smart number spacing ----------
 // Pasted verses often lose the space after the verse number ("4I always…", "5For you…").
@@ -209,7 +248,7 @@ function attachFootnotes(parts) {
   return out;
 }
 const footHTML = foot => foot.length ? `<div class="note-foot">${foot.map(f => `<div>${esc(f)}</div>`).join("")}</div>` : "";
-const noteTextHTML = (text, re, alt) => { const { body, foot } = splitFoot(text); return highlightHTML(body, re, alt) + footHTML(foot); };
+const noteTextHTML = (text, re, alt, gleans) => { const { body, foot } = splitFoot(text); return highlightHTML(body, re, alt, gleans) + footHTML(foot); };
 
 // "more than once" / "3 or more times" / "4 or more times", for the cloud's summary line.
 const usedTimes = p => (p.cloudMin || CLOUD_MIN) <= 2 ? "more than once" : `${p.cloudMin} or more times`;
@@ -372,7 +411,7 @@ function render() {
   app.innerHTML = projectHTML(r.p, r.view);
   cloudScroll(cloudPos);
   document.title = `${r.p.name} · Unmuddle`;
-  $$(".snip-text").forEach(grow);
+  $$(".snip-text, .glean-note").forEach(grow);
   applyFilters();
   if (r.view === "board") setupBoard(r.p);
   if (r.view === "unmuddle" && !ui.read) setupDraft(r.p);
@@ -431,7 +470,7 @@ function projectHTML(p, view) {
   ];
   return topbar(`<span class="crumb">/</span><button class="proj-name" data-act="rename" data-id="${p.id}" title="Rename project">${esc(p.name)}</button>`) +
     `<nav class="tabs">${tabs.map(([k, l, sub, n]) => `<a href="#/p/${p.id}/${k}" class="tab ${k === view ? "on" : ""}">${l}${n !== "" ? ` <span class="count">${n}</span>` : ""}<small>${sub}</small></a>`).join("")}</nav>
-  <main class="view view-${view}">${view === "mise" ? miseHTML(p, placed) : view === "board" ? boardHTML(p, placed) : unmuddleHTML(p, placed)}</main>
+  <main class="view view-${view}${view === "board" ? " show-" + S.prefs.boardShow : ""}">${view === "mise" ? miseHTML(p, placed) : view === "board" ? boardHTML(p, placed) : unmuddleHTML(p, placed)}</main>
   <datalist id="tag-options">${projectTags(p).map(t => `<option value="${esc(t.name)}">`).join("")}</datalist>`;
 }
 
@@ -487,6 +526,7 @@ const miseCard = (c, placed) => `<article class="snip c-${c.color}" data-card="$
     <div class="head-row top-row">${tagsHTML(c)}${delBtn(c)}</div>
     <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}${inDraft(c, placed)}<span class="muted small">${fmtDate(c.created)}</span></div>
   </header>
+  ${gleansHTML(c)}
   <textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Snippet">${esc(c.text)}</textarea>
   <div class="snip-view" data-act="snip-edit" data-id="${c.id}" title="Click to edit"></div>
 </article>`;
@@ -528,31 +568,77 @@ function moveInReadingOrder(p, c, before) {
     for (const n of others) if (band(n) > band(c)) n.y += drop;
   }
 }
+// Show: All (snippets with their gleanings on top), Snippets (gleanings hidden) or Gleanings (only the gleanings,
+// laid out in a tidy grid in the board's reading order). Remembered in S.prefs.boardShow.
+const boardShowHTML = p => {
+  const s = S.prefs.boardShow, n = gleanCount(p);
+  return `<span class="seg board-show" role="group" aria-label="Show on the board">${[["all", "All", "Snippets with their gleanings"], ["snippets", "Snippets", "Snippets only (gleanings hidden)"], ["gleanings", `Gleanings${n ? ` <span class="count">${n}</span>` : ""}`, "Only the gleanings, in a tidy grid"]]
+    .map(([k, l, t]) => `<button class="mini ${s === k ? "on" : ""}" data-act="board-show" data-show="${k}" aria-pressed="${s === k}" title="${t}">${l}</button>`).join("")}</span>`;
+};
 function boardHTML(p, placed) {
+  const gleanView = S.prefs.boardShow === "gleanings";
   if (isPhone()) {
-    return `<div class="toolbar">${siftHTML()}<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}${cloudToggleHTML()}</div>
+    return `<div class="toolbar">${siftHTML()}${gleanView ? "" : `<button class="btn" data-act="board-add">+ Note</button>${resizeAllHTML()}`}${cloudToggleHTML()}${boardShowHTML(p)}</div>
     <div class="board-tags">${tagBarHTML(p, "main")}</div>
     ${cloudHTML(p)}
-    <div class="board-flow" id="board-flow">${p.cards.length ? readingOrder(p).map(c => boardNote(c, placed, true)).join("") : `<p class="empty">No notes yet. Add snippets in Mise or tap + Note.</p>`}</div>`;
+    ${gleanView ? gleaningsHTML(p) : `<div class="board-flow" id="board-flow">${p.cards.length ? readingOrder(p).map(c => boardNote(c, placed, true)).join("") : `<p class="empty">No notes yet. Add snippets in Mise or tap + Note.</p>`}</div>`}`;
   }
   const { w, h } = boardSize(p), z = ui.zoom;
   return `<div class="toolbar">${siftHTML()}
-    <button class="btn" data-act="board-add">+ Note</button>
+    ${gleanView ? "" : `<button class="btn" data-act="board-add">+ Note</button>
     ${resizeAllHTML()}
-    <button class="btn" data-act="tidy" title="Pack notes neatly: draft order first, then the rest">Tidy</button>
+    <button class="btn" data-act="tidy" title="Pack notes neatly: draft order first, then the rest">Tidy</button>`}
     ${cloudToggleHTML()}
-    <span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>
+    ${boardShowHTML(p)}
+    ${gleanView ? "" : `<span class="zoom"><button class="btn sq" data-act="zoom-out" aria-label="Zoom out">−</button><span class="small">${Math.round(z * 100)}%</span><button class="btn sq" data-act="zoom-in" aria-label="Zoom in">+</button></span>`}
   </div>
   <div class="board-tags">${tagBarHTML(p, "main")}</div>
   ${cloudSide() ? "" : cloudHTML(p)}
   <div class="board-area ${cloudSide() ? "with-side" : ""}">
-    <div class="board-wrap" id="board-wrap">
+    ${gleanView ? `<div class="glean-wrap" id="glean-wrap">${gleaningsHTML(p)}</div>` : `<div class="board-wrap" id="board-wrap">
       <div class="board" id="board" style="width:${w * z}px;height:${h * z}px;background-size:${UNIT * z}px ${UNIT * z}px;background-position:${-UNIT / 2 * z}px ${-UNIT / 2 * z}px">
         <div class="board-inner" style="width:${w}px;height:${h}px;transform:scale(${z})">${p.cards.map(c => boardNote(c, placed, false)).join("")}</div>
       </div>
-    </div>
+    </div>`}
     ${cloudSide() ? cloudHTML(p) : ""}
   </div>`;
+}
+// --- Gleanings: on top of their snippet (folded ones as pills, open ones as small notes), or on their own in the Gleanings view ---
+// The buttons of a gleaning's top row: [↩] [+ Draft or "In draft"] then × (top right, like a note's).
+const gleanActs = (c, g, placed, back = true) => `<span class="glean-acts">${back ? `<button class="mini" data-act="glean-source" data-id="${c.id}" data-glean="${g.id}" title="Show these words in the snippet" aria-label="Show these words in the snippet">↩</button>` : ""}${placed.has(g.id) ? `<span class="pill" title="This gleaning is in the Unmuddle draft">In draft</span>` : `<button class="mini" data-act="glean-place" data-id="${c.id}" data-glean="${g.id}" title="Add this gleaning to the end of the Unmuddle draft">+ Draft</button>`}</span><button class="glean-x" data-act="glean-delete" data-id="${c.id}" data-glean="${g.id}" title="Delete this gleaning (the snippet stays as it is)" aria-label="Delete this gleaning">×</button>`;
+const gleanLost = (c, g) => gleanSpan(c, g) ? "" : `<p class="glean-lost small">These words aren't in the snippet any more (it was edited). The gleaning keeps them.</p>`;
+const gleanNoteBox = (c, g, ph = "Your note…") => `<textarea class="glean-note" data-gnote="${c.id}/${g.id}" rows="1" placeholder="${ph}" aria-label="Your note on this gleaning">${esc(g.note)}</textarea>`;
+const gleanPillHTML = (c, g) => `<button class="glean-pill ${gleanSpan(c, g) ? "" : "lost"}" data-act="glean-fold" data-id="${c.id}" data-glean="${g.id}" aria-expanded="false" title="${esc(g.text)}${g.note ? `\n\n✎ ${esc(g.note)}` : ""}\n\nClick to open"><span class="q" aria-hidden="true">❝</span><span class="t">${esc(shortQuote(g.text, 30))}</span>${g.note ? `<span class="has-note" title="Has a note" aria-label="has a note">✎</span>` : ""}</button>`;
+const gleanNoteHTML = (c, g, placed) => `<div class="glean" data-glean="${g.id}">
+  <div class="glean-row"><button class="glean-fold" data-act="glean-fold" data-id="${c.id}" data-glean="${g.id}" aria-expanded="true" title="Fold to a pill"><span class="q" aria-hidden="true">❝</span><span class="lbl">Gleaning</span><span class="chev" aria-hidden="true">▴</span></button><span class="spacer"></span>${gleanActs(c, g, placed)}</div>
+  <blockquote class="glean-quote">${esc(g.text)}</blockquote>
+  ${gleanNoteBox(c, g)}${gleanLost(c, g)}
+</div>`;
+function gleansHTML(c) {
+  const p = route().p, list = sortedGleans(c);
+  if (!p || !list.length) return "";
+  const placed = gleanPlacedSet(p);
+  return `<div class="gleans" data-gleans-of="${c.id}">${list.map(g => g.open ? gleanNoteHTML(c, g, placed) : gleanPillHTML(c, g)).join("")}</div>`;
+}
+// Gleanings view: every gleaning as its own card, in the board's reading order, each with a link back to its snippet.
+const gleanCardHTML = (c, g, placed) => `<article class="glean-card c-${c.color}" data-card="${c.id}" data-glean="${g.id}">
+  <div class="glean-row"><button class="glean-from" data-act="glean-source" data-id="${c.id}" data-glean="${g.id}" title="Show where this comes from on the board"><span aria-hidden="true">↩</span><span class="t">${esc(shortQuote(splitFoot(c.text).body, 36) || "Empty note")}</span></button><span class="spacer"></span>${gleanActs(c, g, placed, false)}</div>
+  <blockquote class="glean-quote">${esc(g.text)}</blockquote>
+  ${gleanNoteBox(c, g)}${gleanLost(c, g)}
+</article>`;
+function gleaningsHTML(p) {
+  const placed = gleanPlacedSet(p);
+  const cards = readingOrder(p).flatMap(c => sortedGleans(c).map(g => gleanCardHTML(c, g, placed)));
+  return `<div class="glean-flow" id="glean-flow">${cards.join("") || `<p class="empty">No gleanings yet. Select some words in a note, then tap <b>❝ Glean</b>.</p>`}</div>`;
+}
+// Redraw one snippet's gleanings wherever it's shown (Mise or the board), after a change that doesn't need a full redraw.
+function refreshGleans(p, c) {
+  for (const host of $$(`.snip[data-card="${c.id}"], .note[data-card="${c.id}"]`)) {
+    const old = $(".gleans", host), html = gleansHTML(c);
+    if (old) old.outerHTML = html || "";
+    else if (html) $(".card-head", host)?.insertAdjacentHTML("afterend", html);
+    $$(".glean-note", host).forEach(grow);
+  }
 }
 // On a PC the word cloud can sit above the board or in a sidebar on the right (remembered). Phones always use above.
 const cloudSide = () => !isPhone() && S.prefs.cloudSide === "right";
@@ -561,7 +647,8 @@ const boardNote = (c, placed, flow) => `<div class="note c-${c.color} ${flow ? "
     <div class="head-row top-row"><span class="grip" aria-hidden="true" title="${flow ? "Drag to move this note" : "Drag the note to move it"}">⠿</span>${tagsHTML(c)}${delBtn(c)}</div>
     <div class="head-row">${cycleBtn(c)}${sizeBtns(c)}${cloudBtn(c)}<button class="mini" data-act="edit-note" data-id="${c.id}">Edit</button>${inDraft(c, placed)}</div>
   </header>
-  <div class="note-text">${noteTextHTML(c.text)}</div>
+  ${gleansHTML(c)}
+  <div class="note-text">${noteTextHTML(c.text, null, null, c.gleans)}</div>
   ${flow ? "" : `<span class="resize-handle" title="Drag to resize · double-click to fit height to the text" aria-hidden="true"></span>`}
 </div>`;
 
@@ -694,6 +781,7 @@ function unmuddleHTML(p, placed) {
       ${useFilter ? tagBarHTML(p, "um") : ""}
       ${shown.map(c => `<article class="piece c-${c.color}">${tagsReadOnly(c)}<div class="piece-text">${esc(c.text) || "<em>Empty</em>"}</div><button class="mini primary" data-act="place" data-id="${c.id}">Add to draft →</button></article>`).join("") ||
         `<p class="empty">${!p.cards.length ? "Add snippets in Mise first." : !unplaced.length ? "Every snippet is in the draft." : "No unplaced pieces have these tags."}</p>`}
+      ${gleanPiecesHTML(p, useFilter)}
     </section>
     <section class="panel um-draft">
       <header><h2>Draft</h2><span class="muted small">drag ⠿ to reorder</span><span class="spacer"></span><button class="mini" data-act="add-heading">+ Section heading</button></header>
@@ -702,10 +790,26 @@ function unmuddleHTML(p, placed) {
     </section>
   </div>`;
 }
+// Pieces panel: gleanings not yet in the draft (filtered by their snippet's tags), in the order their snippets were added.
+function gleanPiecesHTML(p, useFilter) {
+  const placed = gleanPlacedSet(p);
+  const items = [...p.cards].sort((a, b) => a.created - b.created).filter(c => !useFilter || tagMatch(c, ui.umTags, ui.tagMode))
+    .flatMap(c => sortedGleans(c).filter(g => !placed.has(g.id)).map(g => ({ c, g })));
+  if (!items.length) return "";
+  return `<h3 class="pieces-sub">Gleanings <span class="muted small">${items.length} not placed</span></h3>` + items.map(({ c, g }) => `<article class="piece glean-piece c-${c.color}">
+    <blockquote class="glean-quote">${esc(g.text)}</blockquote>${g.note.trim() ? `<div class="piece-text">${esc(g.note)}</div>` : ""}
+    <button class="mini primary" data-act="glean-place" data-id="${c.id}" data-glean="${g.id}">Add to draft →</button></article>`).join("");
+}
 function draftItem(p, d) {
-  const acts = `<span class="d-actions"><button class="mini" data-act="up" data-did="${d.id}" aria-label="Move up">↑</button><button class="mini" data-act="down" data-did="${d.id}" aria-label="Move down">↓</button><button class="mini danger" data-act="unplace" data-did="${d.id}" title="Take out of the draft (the snippet stays in Mise)" aria-label="Take out of draft">✕</button></span>`;
+  const acts = `<span class="d-actions"><button class="mini" data-act="up" data-did="${d.id}" aria-label="Move up">↑</button><button class="mini" data-act="down" data-did="${d.id}" aria-label="Move down">↓</button><button class="mini danger" data-act="unplace" data-did="${d.id}" title="Take out of the draft (${d.kind === "glean" ? "the gleaning stays on its snippet" : "the snippet stays in Mise"})" aria-label="Take out of draft">✕</button></span>`;
   const handle = `<span class="handle" title="Drag to reorder" aria-hidden="true">⠿</span>`;
   if (d.kind === "heading") return `<li class="d-item d-heading" data-did="${d.id}">${handle}<input class="heading-input" data-hedit="${d.id}" value="${esc(d.text)}" placeholder="Section heading" aria-label="Section heading">${acts}</li>`;
+  if (d.kind === "glean") { // the words can't be changed here (they're the snippet's); your note can
+    const c = getCard(p, d.card), g = getGlean(p, d.card, d.glean);
+    return `<li class="d-item d-glean c-${c.color}" data-did="${d.id}">${handle}<div class="d-glean-body">
+      <span class="d-glean-label small"><span aria-hidden="true">❝</span> Gleaning from “${esc(shortQuote(splitFoot(c.text).body, 40))}”</span>
+      <blockquote class="glean-quote">${esc(g.text)}</blockquote>${gleanNoteBox(c, g, "Your note… (follows the words in the draft)")}</div>${acts}</li>`;
+  }
   const c = getCard(p, d.card);
   return `<li class="d-item c-${c.color}" data-did="${d.id}">${handle}<textarea class="snip-text" data-edit="${c.id}" rows="1" aria-label="Piece">${esc(c.text)}</textarea>${acts}</li>`;
 }
@@ -729,22 +833,37 @@ function siftRegex() {
 const countMatches = (text, re) => re ? (text.normalize("NFD").match(re) || []).length : 0;
 // Text with every match wrapped in <mark>, everything else escaped. `alt` matches (a selected word's
 // translation partner in the same note, e.g. "God" for θεός) get an outlined <mark class="alt"> instead.
-function highlightHTML(text, re, alt) {
-  if (!re) return esc(text);
+// Gleaned words (a list of gleanings) are underlined in a <span class="gleaned">, which Sift marks can sit inside.
+function highlightHTML(text, re, alt, gleans) {
+  if (!re && !gleans?.length) return esc(text);
   text = text.normalize("NFD");
   const spans = [];
-  for (const m of text.matchAll(re)) if (m[0]) spans.push([m.index, m.index + m[0].length, ""]);
-  if (alt) for (const m of text.matchAll(alt)) {
+  if (re) for (const m of text.matchAll(re)) if (m[0]) spans.push([m.index, m.index + m[0].length, ""]);
+  if (re && alt) for (const m of text.matchAll(alt)) {
     const s = m.index, e = s + m[0].length;
     if (m[0] && !spans.some(([a, b]) => s < b && a < e)) spans.push([s, e, "alt"]);
   }
+  const marked = (from, to) => { // text from..to with Sift marks
+    let out = "", last = from;
+    for (const [s, e, cls] of spans) {
+      if (e <= from || s >= to) continue;
+      const a = Math.max(s, from), b = Math.min(e, to);
+      out += esc(text.slice(last, a)) + `<mark${cls ? ` class="${cls}" title="Translation of the selected word"` : ""}>${esc(text.slice(a, b))}</mark>`;
+      last = b;
+    }
+    return out + esc(text.slice(last, to));
+  };
   spans.sort((a, b) => a[0] - b[0]);
-  let out = "", last = 0;
-  for (const [s, e, cls] of spans) {
-    out += esc(text.slice(last, s)) + `<mark${cls ? ` class="${cls}" title="Translation of the selected word"` : ""}>${esc(text.slice(s, e))}</mark>`;
-    last = e;
+  const gl = (gleans || []).map(g => { const r = gleanSpanIn(text, g.text.normalize("NFD"), g.nth); return r && [r[0], r[1], g.id]; }).filter(Boolean);
+  if (!gl.length) return marked(0, text.length);
+  // Cut the text wherever a gleaning starts or ends (gleanings may overlap), and underline each gleaned piece.
+  const cuts = [...new Set([0, text.length, ...gl.flatMap(([s, e]) => [s, e])])].sort((a, b) => a - b);
+  let out = "";
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i], b = cuts[i + 1], ids = gl.filter(([s, e]) => s <= a && b <= e).map(x => x[2]);
+    out += ids.length ? `<span class="gleaned" data-act="gleaned" data-gleans="${ids.join(" ")}" title="Gleaned · click to show the gleaning">${marked(a, b)}</span>` : marked(a, b);
   }
-  return out + esc(text.slice(last));
+  return out;
 }
 // The selected cloud word's translation partners, as a search: English meanings for a Greek/Hebrew word,
 // or the Greek/Hebrew spellings for an English word. Only used inside notes that match the selected word.
@@ -785,13 +904,25 @@ function applyFilters() {
     el.classList.toggle("current", !!re && ok && c.id === ui.currentId);
     if (re && ok) hitsAll += hits;
     const view = $(".note-text, .snip-view", el);
-    if (view) view.innerHTML = noteTextHTML(c.text, ok ? re : null, ok ? alt : null);
+    if (view) view.innerHTML = noteTextHTML(c.text, ok ? re : null, ok ? alt : null, c.gleans);
     if (el.classList.contains("snip")) { // Mise: show highlighted text instead of the edit box while sifting
       const was = el.classList.contains("sifting"), on = !!re && ok && !el.classList.contains("editing");
       el.classList.toggle("sifting", on);
       if (was && !on) grow($(".snip-text", el));
     }
     total++; if (ok) shown++;
+  });
+  // Gleanings view: Sift searches a gleaning's words and note; the tag filter uses its snippet's tags.
+  $$(".glean-card").forEach(el => {
+    const c = getCard(p, el.dataset.card), g = c && getGlean(p, c.id, el.dataset.glean);
+    if (!g) return;
+    const hits = countMatches(g.text + "\n" + g.note, re), ok = (!re || hits > 0) && tagMatch(c, ui.tags, ui.tagMode);
+    el.classList.toggle("nomatch", !ok);
+    el.classList.toggle("match", !!re && ok);
+    el.classList.toggle("current", !!re && ok && g.id === ui.currentId);
+    if (re && ok) hitsAll += hits;
+    $(".glean-quote", el).innerHTML = highlightHTML(g.text, ok ? re : null);
+    if (ok) shown++;
   });
   const count = $("#match-count");
   if (count) count.textContent = re || ui.tags.length ? `${shown} of ${plural(total, "snippet")} shown` : `${plural(total, "snippet")}, newest first`;
@@ -804,13 +935,15 @@ function updateSiftNav(info) {
   if (!nav) return;
   if (!info) { nav.innerHTML = ""; return; }
   if (!info.hits) { nav.innerHTML = `<span class="muted small">No matches</span>`; return; }
-  const list = matchOrder(), pos = list.findIndex(el => el.dataset.card === ui.currentId);
+  const list = matchOrder(), pos = list.findIndex(el => matchKey(el) === ui.currentId);
   nav.innerHTML = `<span class="small">${pos >= 0 ? `<b>${pos + 1}</b> of ${info.notes} · ` : ""}${info.hits === 1 ? "1 match" : info.hits + " matches"}${pos >= 0 ? "" : ` in ${plural(info.notes, "note")}`}</span>`
     + `<button class="btn sq" data-act="sift-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">‹</button><button class="btn sq" data-act="sift-next" title="Next match (Enter)" aria-label="Next match">›</button>`;
 }
 // Matching notes in reading order: list order in Mise and on the phone, top-left to bottom-right on the PC board.
+// Gleaning cards are told apart by their own id (several can come from one snippet), notes by their snippet's.
+const matchKey = el => el.dataset.glean || el.dataset.card;
 function matchOrder() {
-  const p = route().p, els = $$(".snip.match, .note.match");
+  const p = route().p, els = $$(".snip.match, .note.match, .glean-card.match");
   if (!p || !$(".board-inner")) return els;
   const pos = el => getCard(p, el.dataset.card) || { x: 0, y: 0 };
   return els.sort((a, b) => Math.floor(pos(a).y / 120) - Math.floor(pos(b).y / 120) || pos(a).x - pos(b).x);
@@ -819,15 +952,25 @@ function matchOrder() {
 function siftJump(dir) {
   const list = matchOrder();
   if (!list.length) return;
-  const at = list.findIndex(el => el.dataset.card === ui.currentId);
+  const at = list.findIndex(el => matchKey(el) === ui.currentId);
   const i = at < 0 ? (dir > 0 ? 0 : list.length - 1) : (at + dir + list.length) % list.length;
   const el = list[i];
-  ui.currentId = el.dataset.card;
+  ui.currentId = matchKey(el);
   applyFilters();
-  const wrap = $("#board-wrap"), c = getCard(route().p, ui.currentId);
+  bringIntoView(el, getCard(route().p, el.dataset.card));
+}
+// Scroll a note into view: on the PC board by scrolling the board itself, elsewhere the page.
+function bringIntoView(el, c) {
+  const wrap = $("#board-wrap");
   if (wrap && c && wrap.contains(el)) {
     wrap.scrollTo({ left: Math.max(0, c.x * ui.zoom - (wrap.clientWidth - cardW(c) * ui.zoom) / 2), top: Math.max(0, c.y * ui.zoom - wrap.clientHeight / 4), behavior: "smooth" });
   } else el.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+// A short glow, to show where something is.
+function flash(el) {
+  if (!el) return;
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  clearTimeout(el._flash); el._flash = setTimeout(() => el.classList.remove("flash"), 1800);
 }
 
 function addSnippets(p, raw) {
@@ -841,7 +984,7 @@ function addSnippets(p, raw) {
     const pos = nextSpot(p, SIZES.M, added);
     const fix = S.prefs.numberSpacing ? fixNumberSpacing(txt) : { text: txt, count: 0 };
     spaced += fix.count;
-    const c = { id: uid(), text: fix.text, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M", w: null, h: null };
+    const c = { id: uid(), text: fix.text, color: ui.miseColor, x: pos.x, y: pos.y, z: ++z, created: t + i, updated: t + i, tags: [...tags], size: "M", w: null, h: null, gleans: [] };
     added.push(c); p.cards.push(c);
     if (fix.count) originals.set(c, txt);
   });
@@ -1022,7 +1165,7 @@ function setupBoard(p) {
   const inner = $(".board-inner"), flow = $("#board-flow");
   (inner || flow)?.addEventListener("dblclick", e => {
     const n = e.target.closest(".note");
-    if (!n || e.target.closest("button, textarea, input")) return;
+    if (!n || e.target.closest("button, textarea, input, .gleans")) return;
     if (e.target.closest(".resize-handle")) { // double-click the corner: height fits the text again
       const c = getCard(p, n.dataset.card);
       if (c && c.h) { c.h = null; c.updated = now(); touch(p); render(); toast("Height fits the text again"); }
@@ -1037,7 +1180,8 @@ function setupBoard(p) {
   wrap.addEventListener("scroll", () => { ui.boardScroll = { id: p.id, x: wrap.scrollLeft, y: wrap.scrollTop }; }, { passive: true });
   inner.addEventListener("pointerdown", e => {
     const note = e.target.closest(".note");
-    if (!note || e.button !== 0 || e.target.closest("button, textarea, input")) return;
+    // The text can be selected (to glean words), so a note moves by its header, grip or edges, not its text.
+    if (!note || e.button !== 0 || e.target.closest("button, textarea, input, .note-text, .gleans")) return;
     if (e.target.closest(".resize-handle")) { resizeNote(p, note, e); return; }
     const c = getCard(p, note.dataset.card);
     if (!c) return;
@@ -1079,7 +1223,112 @@ function editNote(p, id) {
     if (!c.text.trim() && !c.tags.length) { p.cards = p.cards.filter(x => x !== c); p.draft = p.draft.filter(d => d.card !== c.id); touch(p); note.remove(); refreshCloud(p); return; }
     const d = document.createElement("div"); d.className = "note-text"; d.textContent = c.text;
     ta.replaceWith(d); touch(p); applyFilters(); refreshCloud(p);
+    if (c.gleans?.length) refreshGleans(p, c); // the text changed: gleanings whose words are gone say so
   });
+}
+
+// ---------- ❝ Glean: make a gleaning from selected words ----------
+// Select words in a note's text (on the board, or a snippet in Mise) and a small ❝ Glean button appears by them.
+const gleanBtn = document.createElement("button");
+gleanBtn.type = "button"; gleanBtn.className = "glean-btn"; gleanBtn.hidden = true;
+gleanBtn.dataset.act = "glean-new"; gleanBtn.title = "Make a gleaning from the selected words";
+gleanBtn.innerHTML = `<span aria-hidden="true">❝</span> Glean`;
+document.body.append(gleanBtn);
+for (const ev of ["pointerdown", "mousedown"]) gleanBtn.addEventListener(ev, e => e.preventDefault()); // keep the selection
+let lastPointer = null;
+document.addEventListener("pointerup", e => { lastPointer = { x: e.clientX, y: e.clientY }; setTimeout(updateGleanBtn, 0); }, true);
+document.addEventListener("keyup", e => { if (e.shiftKey || e.key.startsWith("Arrow")) updateGleanBtn(); });
+document.addEventListener("selectionchange", () => { clearTimeout(updateGleanBtn.t); updateGleanBtn.t = setTimeout(updateGleanBtn, 80); });
+document.addEventListener("scroll", () => { if (!gleanBtn.hidden) requestAnimationFrame(updateGleanBtn); }, true);
+
+// The selected words, if they're in one snippet's text: { p, c, text, nth, rect }, else null.
+// nth says which occurrence was picked when the same words appear more than once.
+function gleanSelection() {
+  const r = route(), p = r.p;
+  if (!p || (r.view !== "board" && r.view !== "mise")) return null;
+  let c, raw, prefix, rect;
+  const ta = document.activeElement;
+  if (ta?.matches?.(".view-mise .snip-text, .note-edit")) { // a snippet being edited: Mise box, or a board note in Edit
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    if (!(e > s)) return null;
+    c = getCard(p, ta.dataset.edit || ta.closest(".note")?.dataset.card);
+    raw = ta.value.slice(s, e); prefix = ta.value.slice(0, s);
+    const tr = ta.getBoundingClientRect(), lp = lastPointer;
+    rect = lp && lp.y > tr.top - 30 && lp.y < tr.bottom + 30 ? { left: lp.x, right: lp.x, top: lp.y - 12, bottom: lp.y + 12 } : { left: tr.left + tr.width / 2, right: tr.left + tr.width / 2, top: tr.top, bottom: tr.top + 24 };
+  } else {
+    const sel = getSelection();
+    if (!sel.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0), elOf = n => n.nodeType === 1 ? n : n.parentElement;
+    const box = elOf(range.startContainer)?.closest(".note-text, .snip-view");
+    if (!box || !box.contains(range.endContainer) || elOf(range.startContainer).closest(".note-foot") || elOf(range.endContainer).closest(".note-foot")) return null;
+    c = getCard(p, box.closest("[data-card]")?.dataset.card);
+    raw = sel.toString();
+    const pre = document.createRange(); pre.setStart(box, 0); pre.setEnd(range.startContainer, range.startOffset);
+    prefix = pre.toString();
+    const rects = range.getClientRects();
+    rect = rects.length ? rects[rects.length - 1] : range.getBoundingClientRect(); // by the end of the selection
+  }
+  if (!c) return null;
+  const lead = raw.length - raw.trimStart().length, text = raw.trim().normalize("NFC");
+  if (!text) return null;
+  const body = splitFoot(c.text).body.normalize("NFC"), pos = (prefix + raw.slice(0, lead)).normalize("NFC").length;
+  const hits = occurrences(body, text);
+  if (!hits.length) return null; // e.g. it runs into a footnote line
+  let nth = 0;
+  hits.forEach((h, i) => { if (Math.abs(h - pos) < Math.abs(hits[nth] - pos)) nth = i; });
+  return { p, c, text, nth, rect };
+}
+function updateGleanBtn() {
+  const info = gleanSelection(), r = info?.rect;
+  if (!info || r.bottom < 0 || r.top > innerHeight) { gleanBtn.hidden = true; return; }
+  gleanBtn.hidden = false;
+  const w = gleanBtn.offsetWidth, h = gleanBtn.offsetHeight;
+  let x = (r.left + r.right) / 2 - w / 2, y = r.bottom + 10;
+  if (y + h > innerHeight - 8) y = r.top - h - 10;
+  gleanBtn.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+  gleanBtn.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + "px";
+}
+function addGlean({ p, c, text, nth }) {
+  getSelection().removeAllRanges();
+  document.activeElement?.blur?.(); // finish any edit first (a board note in Edit saves and closes)
+  gleanBtn.hidden = true;
+  let g = gleansOf(c).find(x => x.text === text && x.nth === nth), fresh = false;
+  if (g) g.open = true;
+  else { g = { id: uid(), text, note: "", nth, open: true, created: now() }; c.gleans.push(g); c.updated = now(); fresh = true; }
+  if (route().view === "board" && S.prefs.boardShow !== "all") S.prefs.boardShow = "all"; // so you can see it
+  touch(p); render();
+  const el = $(`[data-card="${c.id}"] .glean[data-glean="${g.id}"]`);
+  flash(el);
+  if (el && !isPhone()) $(".glean-note", el)?.focus({ preventScroll: true }); // ready for your note
+  if (!fresh) { toast("Already gleaned"); return; }
+  toast("Gleaned · add a note if you like", () => {
+    c.gleans = c.gleans.filter(x => x !== g); p.draft = p.draft.filter(d => d.glean !== g.id); touch(p); render();
+  });
+}
+// ↩ on a gleaning: show its words in the snippet (on the board they glow; in Mise they're selected in the box).
+function showGleanSource(p, cid, gid) {
+  const c = getCard(p, cid), g = getGlean(p, cid, gid);
+  if (!c || !g) return;
+  const span = gleanSpan(c, g);
+  if (route().view === "mise") {
+    const snip = $(`.snip[data-card="${cid}"]`), ta = snip && $(".snip-text", snip);
+    if (!ta) return;
+    snip.classList.add("editing"); snip.classList.remove("sifting"); grow(ta);
+    snip.scrollIntoView({ block: "center", behavior: "smooth" });
+    const at = gleanSpanIn(ta.value, g.text, g.nth);
+    ta.focus({ preventScroll: true });
+    if (at) ta.setSelectionRange(at[0], at[1]);
+    if (!span) toast("These words aren't in the snippet any more");
+    return;
+  }
+  if (S.prefs.boardShow === "gleanings") { S.prefs.boardShow = "all"; save(); render(); }
+  const note = $(`.note[data-card="${cid}"]`);
+  if (!note) return;
+  bringIntoView(note, c);
+  const mark = $(`.gleaned[data-gleans~="${gid}"]`, note), text = $(".note-text", note);
+  if (mark && text) text.scrollTop = Math.max(0, mark.offsetTop - text.offsetTop - 40);
+  flash(mark || note);
+  if (!span) toast("These words aren't in the snippet any more");
 }
 
 // Draft: drag the ⠿ handle to reorder (mouse and touch).
@@ -1262,13 +1511,49 @@ document.addEventListener("click", async e => {
         x = Math.round(wrap.scrollLeft / ui.zoom + Math.min(wrap.clientWidth / ui.zoom, 900) / 2 - SIZES.M / 2);
         y = Math.round(wrap.scrollTop / ui.zoom + Math.min(wrap.clientHeight / ui.zoom, 600) / 2 - NOTE_H / 2);
       } else ({ x, y } = nextSpot(p, SIZES.M));
-      const c = { id: uid(), text: "", color: ui.miseColor, x: snap(Math.max(0, x)), y: snap(Math.max(0, y)), z: maxZ(p) + 1, created: now(), updated: now(), tags: [], size: "M", w: null, h: null };
+      const c = { id: uid(), text: "", color: ui.miseColor, x: snap(Math.max(0, x)), y: snap(Math.max(0, y)), z: maxZ(p) + 1, created: now(), updated: now(), tags: [], size: "M", w: null, h: null, gleans: [] };
       p.cards.push(c); touch(p); render();
       $(`.note[data-card="${c.id}"]`)?.scrollIntoView({ block: "center" });
       editNote(p, c.id);
       break;
     }
     case "edit-note": editNote(p, b.dataset.id); break;
+
+    // ----- Gleanings -----
+    case "glean-new": { const info = gleanSelection(); if (info) addGlean(info); else gleanBtn.hidden = true; break; }
+    case "board-show": S.prefs.boardShow = b.dataset.show; save(); ui.currentId = null; render(); break;
+    case "glean-fold": { // a pill opens into a note; a note folds back into a pill
+      const c = getCard(p, b.dataset.id), g = getGlean(p, b.dataset.id, b.dataset.glean); if (!g) break;
+      g.open = !g.open; touch(p); refreshGleans(p, c);
+      const host = $(`[data-card="${c.id}"] .gleans`);
+      $(`[data-act="glean-fold"][data-glean="${g.id}"]`, host || document)?.focus({ preventScroll: true });
+      break;
+    }
+    case "glean-source": showGleanSource(p, b.dataset.id, b.dataset.glean); break;
+    case "gleaned": { // clicked gleaned words in a snippet: open their gleaning (not when the click ended a text selection)
+      if (!getSelection().isCollapsed) break;
+      const cid = b.closest("[data-card]")?.dataset.card, gid = b.dataset.gleans.split(" ")[0], g = getGlean(p, cid, gid);
+      if (!g) break;
+      const wasOpen = g.open; g.open = true; touch(p);
+      if (r.view === "board" && S.prefs.boardShow === "snippets") { S.prefs.boardShow = "all"; save(); render(); }
+      else if (!wasOpen) refreshGleans(p, getCard(p, cid));
+      flash($(`[data-card="${cid}"] .glean[data-glean="${gid}"]`));
+      break;
+    }
+    case "glean-place": {
+      const g = getGlean(p, b.dataset.id, b.dataset.glean); if (!g || gleanPlacedSet(p).has(g.id)) break;
+      p.draft.push({ id: uid(), kind: "glean", card: b.dataset.id, glean: g.id }); touch(p); render();
+      if (r.view !== "unmuddle") toast("Gleaning added to the end of the draft");
+      break;
+    }
+    case "glean-delete": {
+      const c = getCard(p, b.dataset.id); if (!c) break;
+      const undo = snapshot(p);
+      c.gleans = gleansOf(c).filter(g => g.id !== b.dataset.glean); c.updated = now();
+      p.draft = p.draft.filter(d => d.glean !== b.dataset.glean);
+      touch(p); render(); toast("Gleaning deleted", undo);
+      break;
+    }
 
     // ----- Word cloud -----
     case "cloud-min": p.cloudMin = Number(b.dataset.min); touch(p); render(); break;
@@ -1404,7 +1689,8 @@ document.addEventListener("input", e => {
   const el = e.target, p = route().p;
   if (el.id === "sift") { ui.sift = el.value; ui.currentId = null; ui.wholeWordBefore = null; ui.siftGroup = null; $$(".snip.editing").forEach(s => s.classList.remove("editing")); applyFilters(); return; }
   if (!p) return;
-  if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
+  if (el.dataset.gnote) { const [cid, gid] = el.dataset.gnote.split("/"), g = getGlean(p, cid, gid); if (g) { g.note = el.value; grow(el); touch(p, true); } }
+  else if (el.dataset.edit) { const c = getCard(p, el.dataset.edit); if (c) { c.text = el.value; c.updated = now(); grow(el); touch(p, true); } }
   else if (el.dataset.hedit) { const d = p.draft.find(x => x.id === el.dataset.hedit); if (d) { d.text = el.value; touch(p, true); } }
   else if (el.id === "draft-title") { p.title = el.value; touch(p, true); }
 });
@@ -1418,6 +1704,11 @@ document.addEventListener("change", e => {
     touch(p); render();
   }
   if (e.target.id === "draft-title" && !e.target.value.trim()) { e.target.value = route().p?.name || ""; }
+  if (e.target.dataset.edit) { // a snippet was edited in Mise: its gleanings say if their words are gone
+    const p = route().p, c = p && getCard(p, e.target.dataset.edit);
+    const lost = c?.gleans?.filter(g => !gleanSpan(c, g)).length;
+    if (c?.gleans?.length && lost !== $$(`.snip[data-card="${c.id}"] :is(.glean-lost, .glean-pill.lost)`).length) refreshGleans(p, c);
+  }
 });
 document.addEventListener("keydown", e => {
   if (e.target.id === "mise-input" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('[data-act="mise-add"]').click(); }
@@ -1436,7 +1727,7 @@ document.addEventListener("keydown", e => {
 document.addEventListener("focusout", e => {
   if (e.target.id === "compose-tag-input" && e.target.value.trim()) { addComposeTag(route().p, e.target.value); e.target.value = ""; }
 });
-window.addEventListener("resize", () => $$(".snip-text").forEach(grow));
+window.addEventListener("resize", () => $$(".snip-text, .glean-note").forEach(grow));
 // Remember whether the word cloud's Options are open while you work.
 document.addEventListener("toggle", e => { if (e.target.classList?.contains("cloud-options")) ui.cloudOpts = e.target.open; }, true);
 

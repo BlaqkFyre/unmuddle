@@ -15,9 +15,10 @@ window.unmuddleSmoke = async function () {
   const ptr = (target, kind, x, y) => target.dispatchEvent(new PointerEvent(kind, { bubbles: true, pointerId: 7, button: 0, isPrimary: true, clientX: x, clientY: y }));
   const visible = sel => qa(sel).filter(e => !e.classList.contains("nomatch") && e.offsetParent !== null);
   const others = () => JSON.stringify(S.projects.filter(p => p.name !== "__smoke__").map(p => [p.id, p.updated, p.cards.length]));
-  const before = others(), prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen, styleBefore = S.prefs.style || "", sideBefore = S.prefs.cloudSide || "top";
+  const before = others(), showBefore = S.prefs.boardShow || "all", prefBefore = S.prefs.umTagFilter, spacingBefore = S.prefs.numberSpacing, cloudBefore = S.prefs.cloudOpen, styleBefore = S.prefs.style || "", sideBefore = S.prefs.cloudSide || "top";
   let p;
   try {
+    S.prefs.boardShow = "all"; // the board tests need the notes on the board (put back at the end)
     // ---------- Smart number spacing: the rule itself ----------
     const spacing = [
       ["4I always thank my God", "4 I always thank my God"],
@@ -620,13 +621,123 @@ window.unmuddleSmoke = async function () {
     const fdx = new TextDecoder().decode(new Uint8Array(await Exporter.toDocx(draftTitle(fp), draftItems(fp), draftSources(fp)).arrayBuffer()));
     check("footnotes: Word file has the Sources list, each once", fdx.includes(">Sources<") && fdx.split("NET2full: Copyright").length === 2 && fdx.includes("SBLG: Copyright"));
 
+    // ---------- Gleanings (words picked out of a snippet) ----------
+    const cg = cleanProject({ id: "cg", name: "cg", cards: [{ id: "a", text: "x y", gleans: [{ id: "g", text: "y" }, { id: "bad", text: "  " }] }],
+      draft: [{ id: "d", kind: "glean", card: "a", glean: "g" }, { id: "e", kind: "glean", card: "a", glean: "nope" }] });
+    check("gleanings: kept on load, bad ones dropped", cg.cards[0].gleans.length === 1 && cg.cards[0].gleans[0].open === true && cg.cards[0].gleans[0].nth === 0 && cg.draft.length === 1 && cg.draft[0].kind === "glean");
+    const NETg = "NET2full: Copyright notice at STEPBible.org/version.jsp?version=NET2full";
+    const glp = cleanProject({ id: "smoke-gl", name: "__smoke__", cards: [
+      { id: "s1", text: `Grace and peace to you. Grace upon grace.\n${NETg}`, x: 48, y: 48, size: "M", tags: ["t1"], color: "yellow" },
+      { id: "s2", text: "χάριτι γάρ ἐστε σεσῳσμένοι διὰ πίστεως", x: 456, y: 48, size: "M", color: "blue" }] });
+    S.projects.push(glp); S.prefs.boardShow = "all";
+    await go(`#/p/${glp.id}/board`);
+    const glS1 = () => glp.cards[0], gBtn = q(".glean-btn");
+    // Select the nth occurrence of some words inside an element (the text may be shown decomposed while sifting).
+    const selectWords = (root, words, nth = 0) => {
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      let n, k = 0;
+      while ((n = w.nextNode())) {
+        const form = n.textContent === n.textContent.normalize("NFC") ? "NFC" : "NFD", ww = words.normalize(form);
+        for (let i = n.textContent.indexOf(ww); i >= 0; i = n.textContent.indexOf(ww, i + 1)) if (k++ === nth) {
+          const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + ww.length);
+          getSelection().removeAllRanges(); getSelection().addRange(rg); updateGleanBtn(); return true;
+        }
+      }
+      return false;
+    };
+    const cloudBeforeGl = JSON.stringify(cloudWords(glp, 1).words.map(w => [w.key, w.n]));
+    selectWords(q('.note[data-card="s1"] .note-text'), "Grace", 1);
+    check("glean: button shows by selected words", !gBtn.hidden && gleanSelection()?.text === "Grace" && gleanSelection()?.nth === 1, JSON.stringify(gleanSelection() && { t: gleanSelection().text, n: gleanSelection().nth }));
+    gBtn.click(); await wait();
+    let gg = glS1().gleans[0];
+    check("glean: made from the 2nd 'Grace', shown open on top of the snippet", glS1().gleans.length === 1 && gg.text === "Grace" && gg.nth === 1 && !!q('.note[data-card="s1"] .gleans .glean .glean-quote') && q('.note[data-card="s1"] .gleans').nextElementSibling === q('.note[data-card="s1"] .note-text') && gBtn.hidden);
+    const gMark = q('.note[data-card="s1"] .gleaned');
+    check("glean: words marked in the snippet (the right occurrence)", gMark?.textContent === "Grace" && /peace to you\. $/.test(gMark.previousSibling?.textContent || ""), gMark?.previousSibling?.textContent);
+    check("glean: word cloud counts snippets only", JSON.stringify(cloudWords(glp, 1).words.map(w => [w.key, w.n])) === cloudBeforeGl);
+    q("#toast-undo").click(); await wait();
+    check("glean: Undo removes it", !glS1().gleans.length && !q(".gleaned"));
+    selectWords(q('.note[data-card="s1"] .note-text'), "Grace and peace"); gBtn.click(); await wait();
+    gg = glS1().gleans[0];
+    type(q(`[data-gnote="s1/${gg.id}"]`), "peace note"); await wait(400); // notes save after a short pause
+    check("glean: your note is saved", gg.note === "peace note" && JSON.parse(localStorage["unmuddle-v1"]).projects.find(x => x.id === glp.id).cards[0].gleans[0].note === "peace note");
+    selectWords(q('.note[data-card="s1"] .note-text'), "Grace and peace"); gBtn.click(); await wait();
+    check("glean: the same words again open the same gleaning", glS1().gleans.length === 1);
+    q(`.note[data-card="s1"] [data-act="glean-fold"][data-glean="${gg.id}"]`).click(); await wait();
+    check("glean: folds to a pill", !gg.open && !!q('.note[data-card="s1"] .glean-pill') && !q('.note[data-card="s1"] .glean') && /Grace and peace/.test(q(".glean-pill").textContent));
+    q(".glean-pill").click(); await wait();
+    check("glean: pill opens again", gg.open && !!q('.note[data-card="s1"] .glean'));
+    gg.open = false; render(); await wait();
+    q('.note[data-card="s1"] .gleaned').click(); await wait();
+    check("glean: clicking the marked words opens their gleaning", gg.open && !!q('.note[data-card="s1"] .glean'));
+    const foot = q('.note[data-card="s1"] .note-foot');
+    selectWords(foot, "Copyright");
+    check("glean: footnotes can't be gleaned", !gleanSelection() && (updateGleanBtn(), gBtn.hidden));
+    getSelection().removeAllRanges();
+    // Board: the text is selectable, so dragging starts from the header, not the text.
+    const nS1 = q('.note[data-card="s1"]'), gx0 = glS1().x, tr = q(".note-text", nS1).getBoundingClientRect();
+    ptr(q(".note-text", nS1), "pointerdown", tr.left + 10, tr.top + 5); ptr(window, "pointermove", tr.left + 90, tr.top + 60); ptr(window, "pointerup", tr.left + 90, tr.top + 60); await wait();
+    check("board: dragging on the text doesn't move the note", glS1().x === gx0 && getComputedStyle(q(".note-text", nS1)).userSelect === "text");
+    const ghr = q(".card-head", nS1).getBoundingClientRect();
+    ptr(q(".card-head", nS1), "pointerdown", ghr.left + 60, ghr.bottom - 4); ptr(window, "pointermove", ghr.left + 160, ghr.bottom - 4); ptr(window, "pointerup", ghr.left + 160, ghr.bottom - 4); await wait();
+    check("board: dragging by the header still moves it", glS1().x === gx0 + 96, `${gx0} → ${glS1().x}`);
+    glS1().x = gx0; render(); await wait();
+    // Greek, with Sift on (the text is shown decomposed): still finds the words.
+    type(q("#sift"), "πιστεως"); await wait();
+    selectWords(q('.note[data-card="s2"] .note-text'), "σεσῳσμένοι"); gBtn.click(); await wait();
+    const g2 = glp.cards[1].gleans[0];
+    check("glean: Greek words while sifting", g2?.text === "σεσῳσμένοι" && g2.text === g2.text.normalize("NFC") && !!gleanSpan(glp.cards[1], g2) && !!q('.note[data-card="s2"] .gleaned'), g2?.text);
+    type(q("#sift"), ""); await wait();
+    check("design: gleanings use the note's 10px rhythm", getComputedStyle(q(".gleans")).marginBottom === "10px" && getComputedStyle(q(".glean")).paddingTop === "10px" && q(".glean-x").offsetHeight === 24 && q(".glean-row .mini").offsetHeight === 24);
+    // Show: All / Snippets / Gleanings
+    q('[data-act="board-show"][data-show="snippets"]').click(); await wait();
+    check("show snippets: gleanings hidden, marks stay", S.prefs.boardShow === "snippets" && q(".gleans").offsetParent === null && !!q(".gleaned"));
+    q('[data-act="board-show"][data-show="gleanings"]').click(); await wait();
+    check("show gleanings: one card each, no board", qa(".glean-card").length === 2 && !q("#board-wrap") && !q('[data-act="tidy"]') && /Gleanings\s*2/.test(q('[data-act="board-show"][data-show="gleanings"]').textContent));
+    type(q("#sift"), "peace"); await wait();
+    check("show gleanings: Sift searches words and notes (\"peace\" is in both)", qa(".glean-card.match").length === 1 && qa(".glean-card.nomatch").length === 1 && /2 matches in 1 note/.test(q("#sift-nav").textContent), q("#sift-nav").textContent);
+    type(q("#sift"), ""); await wait();
+    q('.glean-card[data-card="s1"] [data-act="glean-source"]').click(); await wait(120);
+    check("↩ goes back to the snippet on the board", S.prefs.boardShow === "all" && !!q('.note[data-card="s1"] .gleaned.flash'));
+    // Draft and export
+    q(`.note[data-card="s1"] [data-act="glean-place"]`).click(); await wait();
+    check("glean: + Draft adds it, then shows In draft", glp.draft.length === 1 && glp.draft[0].kind === "glean" && !!q('.note[data-card="s1"] .glean .pill'));
+    await go(`#/p/${glp.id}/unmuddle`);
+    check("Unmuddle: unplaced gleanings listed in Pieces", qa(".glean-piece").length === 1 && /σεσῳσμένοι/.test(q(".glean-piece").textContent) && !!q(".d-glean .glean-note"));
+    const gmd = Exporter.toMarkdown(draftTitle(glp), draftItems(glp), draftSources(glp));
+    check("export: a gleaning is its words then your note, with its snippet's Sources", gmd.includes("Grace and peace\n\npeace note") && gmd.includes(`## Sources\n\n- ${NETg}`) && !gmd.includes("upon grace"), gmd.replace(/\n/g, " / "));
+    q(".glean-piece [data-act=\"glean-place\"]").click(); await wait();
+    check("Unmuddle: Add to draft from Pieces", glp.draft.length === 2 && !q(".glean-piece"));
+    // Editing the snippet so the words are gone: the gleaning keeps them and says so.
+    await go(`#/p/${glp.id}/board`);
+    glS1().text = glS1().text.replace("Grace and peace", "Mercy"); render(); await wait();
+    check("glean: words gone from the snippet → it says so", !!q('.note[data-card="s1"] .glean-lost') && !q('.note[data-card="s1"] .gleaned'));
+    q('.note[data-card="s1"] [data-act="glean-delete"]').click(); await wait();
+    check("glean: delete removes it and its draft piece", !glS1().gleans.length && glp.draft.length === 1);
+    q("#toast-undo").click(); await wait();
+    check("glean: delete has Undo", glp.cards[0].gleans.length === 1 && glp.draft.length === 2);
+    // Mise: select words in a snippet's box.
+    await go(`#/p/${glp.id}/mise`);
+    const mta = q('.snip[data-card="s1"] .snip-text');
+    mta.focus(); const gmi = mta.value.indexOf("upon grace"); mta.setSelectionRange(gmi, gmi + 10); updateGleanBtn();
+    check("Mise: button shows for words selected in a snippet", !gBtn.hidden && gleanSelection()?.text === "upon grace");
+    gBtn.click(); await wait();
+    check("Mise: gleaning made and shown on the snippet", glp.cards[0].gleans.some(g => g.text === "upon grace") && qa('.snip[data-card="s1"] .gleans > *').length === 2);
+    q(`.snip[data-card="s1"] [data-act="glean-source"][data-glean="${glp.cards[0].gleans.find(g => g.text === "upon grace").id}"]`).click(); await wait();
+    const mta2 = q('.snip[data-card="s1"] .snip-text'); // redrawn since
+    check("Mise: ↩ selects the words in the snippet", mta2.value.slice(mta2.selectionStart, mta2.selectionEnd) === "upon grace" && document.activeElement === mta2);
+    mta2.blur();
+    // Deleting a snippet takes its gleanings out of the draft too.
+    glp.cards = glp.cards.filter(c => c.id !== "s2"); glp.draft = glp.draft.filter(d => d.card !== "s2"); touch(glp);
+    check("delete snippet: its gleanings leave the draft", glp.draft.length === 1 && cleanProject(JSON.parse(JSON.stringify(glp))).draft.length === 1);
+    S.prefs.boardShow = "all";
+
     // ---------- Sift ----------
     if (window.unmuddleSmokeSift) await window.unmuddleSmokeSift({ p, a, b, g, q, qa, check, go, key, type, wait, visible });
   } catch (err) {
     check("no errors", false, err && err.stack || err);
   } finally {
     S.projects = S.projects.filter(x => x.name !== "__smoke__");
-    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore; S.prefs.style = styleBefore; S.prefs.cloudSide = sideBefore; applyTheme();
+    S.prefs.umTagFilter = prefBefore; S.prefs.numberSpacing = spacingBefore; S.prefs.cloudOpen = cloudBefore; S.prefs.style = styleBefore; S.prefs.cloudSide = sideBefore; S.prefs.boardShow = showBefore; applyTheme();
     ui.sift = ""; ui.wholeWord = false; ui.currentId = null; ui.cloudOpts = false;
     save();
     await go("#/");

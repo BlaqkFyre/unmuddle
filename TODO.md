@@ -32,9 +32,12 @@ All five phases are done.
 
 **Also done:** styles Club Room (id `boardroom`, mahogany and green leather) and Pine Terminal (id `techoffice`, deep pine green with mint; was near-black, changed to a coloured background). Sidebar: the selected-word bar collapses to one line while Options are open (`.sel-short`, details in its tooltip). STEP Bible credit moved from Options to the home page (`.credits`) and the meaning's tooltip.
 
+**Also done:** **Gleanings** (decided Dec 2026: one board with a Show switch, not a separate board). Select words in a note (board, or a Mise snippet's box) → **❝ Glean** (`gleanSelection()`, `addGlean()`). Stored on the card: `card.gleans = [{id, text, note, nth, open, created}]` (`nth` = which occurrence of the words). Shown between the note's header and its text, open as a small note or folded to a pill (`gleansHTML()`); words underlined in the snippet (`.gleaned`, via `highlightHTML(…, gleans)`), click to open; ↩ back to the source (`showGleanSource()`). Show: All / Snippets / Gleanings (`S.prefs.boardShow`; Gleanings = a grid of `.glean-card`s, Sift searches words + note). Draft item `{kind:"glean", card, glean}`: exported as the words then the note; Sources from its snippet. Word cloud: snippets only. Board note text is now selectable, so notes drag by header/grip/edges.
+
 ## To do
 - (nothing open)
 
 ## Ideas for later
 - Rename or merge a tag across a whole project.
 - In the Pieces panel, long snippets are cut off at about 5 lines; maybe expand on click.
+- Gleanings: tags of their own (they use their snippet's for now); "Add all" in Pieces covers snippets only; show the gleaned words underlined in Mise too (Mise edits in a plain text box, so only the pills/notes show there).
